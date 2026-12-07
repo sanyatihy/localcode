@@ -131,25 +131,31 @@ if [ "$LINK_ONLY" = 0 ]; then
   SERVE_PATH="${ASKED_PATH:-/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
 fi
 
+# Who ran sudo, as whom every file this copies out of the checkout is read: root reading it
+# would follow a symlink the owner swapped in to a file only root may read, and publish it in
+# a copy or a plist anyone can read. Read once, as the owner, into a directory only root can
+# enter, and then only those bytes are checked and installed.
+if [ -n "$R" ]; then
+  INVOKER=$(id -un)
+else
+  INVOKER="${SUDO_USER:-}"
+  if [ -z "$INVOKER" ] || [ "$(id -u "$INVOKER" 2>/dev/null)" = 0 ] || ! id -u "$INVOKER" >/dev/null 2>&1; then
+    echo "install: run this with sudo from the account that owns the checkout, not as root" >&2
+    exit 2
+  fi
+fi
+
 # The link is the machine file's, not this script's: scripts/node/link.sh reads it at every
 # reconcile, from the root-owned copy the daemon's own environment names — which is how one
-# daemon holds both ends of the cable. These two are read here to say what was installed, and
-# to fail now rather than in a log nobody is watching when the file names no link.
-#
-# -I because this is root with the checkout as its working directory: a bare -c puts that
-# directory first on the import path, so a json.py there would run as root.
+# daemon holds both ends of the cable. Its copy is named by its basename under LIBEXEC/config,
+# so that name is held to a plain JSON file's.
 MACHINE="${MACHINE:-config/machine-m5max-36gb.json}"
-machine_field() { # key
-  MACHINE_FILE="$MACHINE" KEY="$1" python3 -I -c '
-import json, os, sys
-path, key = os.environ["MACHINE_FILE"], os.environ["KEY"]
-try:
-    print(json.load(open(path))[key])
-except (OSError, ValueError, KeyError) as e:
-    sys.exit(f"{path}: no {key} to read ({e})")'
-}
-LINK_IF=$(machine_field link_interface)
-LINK_ADDR=$(machine_field link_address)
+MACHINE_NAME=$(basename "$MACHINE")
+case "$MACHINE_NAME" in
+  .*|*[!A-Za-z0-9._-]*) echo "install: the machine file's name is not a plain file name: $MACHINE_NAME" >&2; exit 2 ;;
+  *.json) ;;
+  *) echo "install: the machine file is not a .json file: $MACHINE" >&2; exit 2 ;;
+esac
 
 # Each of these is substituted into a sed replacement and then into XML, and both take some
 # of these characters as syntax. Refusing is the fix: an escaper here would be a second
@@ -163,6 +169,58 @@ for field in "checkout path=$PWD" "machine file=$MACHINE" "serving user=$SERVE_U
       exit 2 ;;
   esac
 done
+
+# Root's copies, before any plist names them. Every directory from / down to LIBEXEC's parent
+# has to be root's alone, or a copy there is no safer than the checkout: an Intel-era Homebrew
+# that took /usr/local is refused rather than written into. LIBEXEC itself is built afresh in
+# a directory only root can enter and renamed into place, so nothing an earlier run, or anyone
+# else, left in it is kept, and no ownership is changed across a tree this run did not make.
+ensure_root_dir "$(dirname "$R$LIBEXEC")"
+if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; then
+  echo "install: $R$LIBEXEC is a symlink or not a directory; remove it, then run this again" >&2
+  exit 2
+fi
+NEW_LIBEXEC=$(mktemp -d "$(dirname "$R$LIBEXEC")/.localcode.XXXXXX")
+trap 'rm -rf "$NEW_LIBEXEC"' EXIT
+root_files="$LINK_FILES"
+[ "$LINK_ONLY" = 1 ] || root_files="$root_files $CAP_FILES"
+for f in $root_files; do
+  mkdir -p "$NEW_LIBEXEC/$(dirname "$f")"
+  mode=644
+  if [ -x "$f" ]; then mode=755; fi
+  as_user "$INVOKER" cat -- "$f" > "$NEW_LIBEXEC/$f"
+  chmod "$mode" "$NEW_LIBEXEC/$f"
+done
+ROOT_MACHINE="$LIBEXEC/config/$MACHINE_NAME"
+mkdir -p "$NEW_LIBEXEC/config"
+as_user "$INVOKER" cat -- "$MACHINE" > "$NEW_LIBEXEC/config/$MACHINE_NAME"
+chmod 644 "$NEW_LIBEXEC/config/$MACHINE_NAME"
+# The link is read from the bytes just copied, which are the ones installed, to say what was
+# installed and to fail now rather than in a log nobody is watching. -I because a bare -c
+# puts the working directory, the checkout, first on root's import path.
+link=$(python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" <<'PY'
+import json, sys
+copy, name = sys.argv[1], sys.argv[2]
+try:
+    m = json.load(open(copy))
+    print(m["link_interface"], m["link_address"])
+except (OSError, ValueError, KeyError) as e:
+    sys.exit(f"install: {name}: no link to read ({e})")
+PY
+)
+read -r LINK_IF LINK_ADDR <<<"$link"
+own -R root:wheel "$NEW_LIBEXEC"
+chmod 755 "$NEW_LIBEXEC"
+# Two renames, not one: the link's reconcile in between finds no script and fails once.
+OLD_LIBEXEC=""
+if [ -e "$R$LIBEXEC" ]; then
+  OLD_LIBEXEC="$NEW_LIBEXEC.old"
+  mv "$R$LIBEXEC" "$OLD_LIBEXEC"
+fi
+mv "$NEW_LIBEXEC" "$R$LIBEXEC"
+trap - EXIT
+[ -z "$OLD_LIBEXEC" ] || rm -rf "$OLD_LIBEXEC"
+echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 
 # The daemons write here as two different users, and launchd opens each log by its path at
 # every launch, as root for the link and the cap. So the directory and every one above it are
@@ -216,42 +274,6 @@ if [ "$LINK_ONLY" = 0 ]; then
   own -h "$SERVE_USER" "$log"
 fi
 
-# Root's copies, before any plist names them. Every directory from / down to LIBEXEC's parent
-# has to be root's alone, or a copy there is no safer than the checkout: an Intel-era Homebrew
-# that took /usr/local is refused rather than written into. LIBEXEC itself is built afresh in
-# a directory only root can enter and renamed into place, so nothing an earlier run, or anyone
-# else, left in it is kept, and no ownership is changed across a tree this run did not make.
-ensure_root_dir "$(dirname "$R$LIBEXEC")"
-if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; then
-  echo "install: $R$LIBEXEC is a symlink or not a directory; remove it, then run this again" >&2
-  exit 2
-fi
-NEW_LIBEXEC=$(mktemp -d "$(dirname "$R$LIBEXEC")/.localcode.XXXXXX")
-trap 'rm -rf "$NEW_LIBEXEC"' EXIT
-root_files="$LINK_FILES"
-[ "$LINK_ONLY" = 1 ] || root_files="$root_files $CAP_FILES"
-for f in $root_files; do
-  mkdir -p "$NEW_LIBEXEC/$(dirname "$f")"
-  mode=644
-  if [ -x "$f" ]; then mode=755; fi
-  install -m "$mode" "$f" "$NEW_LIBEXEC/$f"
-done
-# Named by its basename only: a MACHINE outside config/ still lands where the plists look.
-ROOT_MACHINE="$LIBEXEC/config/$(basename "$MACHINE")"
-mkdir -p "$NEW_LIBEXEC/config"
-install -m 644 "$MACHINE" "$NEW_LIBEXEC/config/$(basename "$MACHINE")"
-own -R root:wheel "$NEW_LIBEXEC"
-chmod 755 "$NEW_LIBEXEC"
-# Two renames, not one: the link's reconcile in between finds no script and fails once.
-OLD_LIBEXEC=""
-if [ -e "$R$LIBEXEC" ]; then
-  OLD_LIBEXEC="$NEW_LIBEXEC.old"
-  mv "$R$LIBEXEC" "$OLD_LIBEXEC"
-fi
-mv "$NEW_LIBEXEC" "$R$LIBEXEC"
-trap - EXIT
-[ -z "$OLD_LIBEXEC" ] || rm -rf "$OLD_LIBEXEC"
-echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 
 # Whether the server is installed here for the first time, read before the plist is
 # rewritten. A node whose installed plist already names the switch (0061) has been through
@@ -287,9 +309,9 @@ for label in $LABELS; do
   src="scripts/node/$label.plist"
   dst="$R/Library/LaunchDaemons/$label.plist"
   tmp=$(mktemp /tmp/localcode-plist.XXXXXX)
-  sed -e "s|__CHECKOUT__|$PWD|g" -e "s|__LIBEXEC__|$LIBEXEC|g" -e "s|__MACHINE__|$ROOT_MACHINE|g" \
-      -e "s|__USER__|$SERVE_USER|g" -e "s|__HOME__|$SERVE_HOME|g" -e "s|__PATH__|$SERVE_PATH|g" \
-      "$src" > "$tmp"
+  as_user "$INVOKER" cat -- "$src" |
+    sed -e "s|__CHECKOUT__|$PWD|g" -e "s|__LIBEXEC__|$LIBEXEC|g" -e "s|__MACHINE__|$ROOT_MACHINE|g" \
+        -e "s|__USER__|$SERVE_USER|g" -e "s|__HOME__|$SERVE_HOME|g" -e "s|__PATH__|$SERVE_PATH|g" > "$tmp"
   # Rendered and compared before anything is written: rewriting an identical plist and
   # bootstrapping it again would restart the server on every run of this script, which is a
   # loaded model dropped for nothing.

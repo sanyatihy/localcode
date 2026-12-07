@@ -512,3 +512,37 @@ func TestInstallGivesRootsLogsFreshFilesInADirectoryOnlyRootCanChange(t *testing
 		}
 	}, "is not root's alone", nil)
 }
+
+// Root never reads the machine file on its own account: it is read once, as the caller, and
+// those bytes are what is checked and installed. A file the caller cannot read — standing in
+// for one only root may, behind a symlink swapped into the checkout — is refused, and a
+// refused install leaves no copy behind.
+func TestInstallReadsTheMachineFileAsTheCallerAndInstallsWhatItChecked(t *testing.T) {
+	private := func(root string) string {
+		path := filepath.Join(root, "private.json")
+		if err := os.WriteFile(path, []byte(`{"link_interface": "en0", "link_address": "10.0.0.1"}`), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(root, "machine.json")
+		if err := os.Symlink(path, link); err != nil {
+			t.Fatal(err)
+		}
+		return link
+	}
+	root := testRoot(t)
+	in := runInstall(t, root, []string{"--link-only"}, "MACHINE="+private(root))
+	if in.err == nil || !strings.Contains(in.out, "Permission denied") {
+		t.Errorf("install.sh read a file its caller cannot: %v\n%s", in.err, in.out)
+	}
+	if copies, _ := filepath.Glob(filepath.Join(root, "usr", "local", "libexec", "*")); len(copies) > 0 {
+		t.Errorf("a refused install left %v", copies)
+	}
+
+	refused(t, nil, "not a .json file", []string{"--link-only"}, "MACHINE=config/node.env")
+	refused(t, nil, "not a plain file name", []string{"--link-only"}, "MACHINE=config/.json")
+	nolink := filepath.Join(testRoot(t), "machine.json")
+	if err := os.WriteFile(nolink, []byte(`{"reserve_gb": 6}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, nil, "no link to read", []string{"--link-only"}, "MACHINE="+nolink)
+}
