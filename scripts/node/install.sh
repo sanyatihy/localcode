@@ -6,6 +6,12 @@
 # user, that user's home and the serving PATH are substituted here rather than committed,
 # because each is a fact about one machine and a committed one is wrong on the next.
 #
+# Root runs only root-owned files. The two daemons that run as root, the link and the cap,
+# run copies this installs under LIBEXEC, with the machine file they read, rather than the
+# checkout: the checkout is the owner's to write, and a root job reading it would hand root
+# to anything running as the owner. Rerunning this after a pull is the only way a change in
+# the repository reaches root. The server runs as the serving user, from the checkout.
+#
 #   sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/install.sh
 #   sudo MACHINE=config/machine.json ./scripts/node/install.sh --link-only
 #
@@ -15,10 +21,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# Homebrew is not on the PATH sudo builds, and bootstrap's `brew shellenv` reached only its
-# own subprocess — so a session that has just bootstrapped finds no llama-server here.
-# Read from the prefix rather than from the caller's profile, which sudo does not source.
-[ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
+# The system's own tools only. This runs as root, and Homebrew's prefix belongs to the owner:
+# its python3, or `brew shellenv` itself, would be the owner's code run as root.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+# Fixed rather than read from the environment: where root's copies live is the guarantee,
+# and every directory above it is checked to be root's before anything is copied there.
+LIBEXEC=/usr/local/libexec/localcode
+# What each root daemon runs, sources or execs, relative to the checkout and to LIBEXEC: the
+# copies keep the repository's layout, so the scripts' own `cd "$(dirname "$0")/../.."`
+# lands in LIBEXEC. scripts/scripts_test.go runs each daemon from a copy of exactly these.
+LINK_FILES="scripts/node/link.sh"
+CAP_FILES="scripts/node/cap.sh scripts/lib.sh scripts/gpuraise.sh scripts/gpulimit.sh"
 
 LINK_ONLY=0
 case "${1:-}" in
@@ -55,12 +70,15 @@ if [ "$LINK_ONLY" = 0 ]; then
 fi
 
 # The link is the machine file's, not this script's: scripts/node/link.sh reads it at every
-# reconcile, from the file the daemon's own environment names — which is how one daemon holds
-# both ends of the cable. These two are read here to say what was installed, and to fail now
-# rather than in a log nobody is watching when the file names no link.
+# reconcile, from the root-owned copy the daemon's own environment names — which is how one
+# daemon holds both ends of the cable. These two are read here to say what was installed, and
+# to fail now rather than in a log nobody is watching when the file names no link.
+#
+# -I because this is root with the checkout as its working directory: a bare -c puts that
+# directory first on the import path, so a json.py there would run as root.
 MACHINE="${MACHINE:-config/machine-m5max-36gb.json}"
 machine_field() { # key
-  MACHINE_FILE="$MACHINE" KEY="$1" python3 -c '
+  MACHINE_FILE="$MACHINE" KEY="$1" python3 -I -c '
 import json, os, sys
 path, key = os.environ["MACHINE_FILE"], os.environ["KEY"]
 try:
@@ -88,6 +106,47 @@ done
 # the one that is not root.
 mkdir -p /Library/Logs/localcode
 [ "$LINK_ONLY" = 1 ] || chown "$SERVE_USER" /Library/Logs/localcode
+
+# Root's copies, before any plist names them. Every directory from / down to LIBEXEC has to
+# be root's and writable by nobody else, or a copy there is no safer than the checkout: an
+# Intel-era Homebrew that took /usr/local is refused rather than written into. The ancestors
+# are read before anything is made beneath them, and what is missing is made here as root;
+# LIBEXEC itself is this script's, so it is made root's rather than read.
+dir="$LIBEXEC"
+while :; do
+  # A link in the path is refused rather than followed: what it points into is not checked.
+  if [ -L "$dir" ]; then
+    echo "install: $dir is a symlink, so root's copies would land wherever it points" >&2
+    exit 2
+  fi
+  if [ -e "$dir" ] && [ "$dir" != "$LIBEXEC" ]; then
+    read -r uid mode <<<"$(stat -f '%u %Lp' "$dir")"
+    if [ "$uid" != 0 ] || (( 8#$mode & 8#022 )); then
+      echo "install: $dir is not root's alone (uid $uid, mode $mode), so root's copies cannot live under it" >&2
+      exit 2
+    fi
+  fi
+  [ "$dir" != / ] || break
+  dir=$(dirname "$dir")
+done
+umask 022
+mkdir -p "$LIBEXEC"
+chown -R root:wheel "$LIBEXEC"
+chmod -R go-w "$LIBEXEC"
+root_files="$LINK_FILES"
+[ "$LINK_ONLY" = 1 ] || root_files="$root_files $CAP_FILES"
+for f in $root_files; do
+  mkdir -p "$LIBEXEC/$(dirname "$f")"
+  mode=644
+  if [ -x "$f" ]; then mode=755; fi
+  # -S replaces by rename, so the link's next reconcile never reads a half-written script.
+  install -S -o root -g wheel -m "$mode" "$f" "$LIBEXEC/$f"
+done
+# Named by its basename only: a MACHINE outside config/ still lands where the plists look.
+ROOT_MACHINE="$LIBEXEC/config/$(basename "$MACHINE")"
+mkdir -p "$LIBEXEC/config"
+install -S -o root -g wheel -m 644 "$MACHINE" "$ROOT_MACHINE"
+echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 
 # Whether the server is installed here for the first time, read before the plist is
 # rewritten. A node whose installed plist already names the switch (0061) has been through
@@ -122,8 +181,9 @@ for label in $LABELS; do
   src="scripts/node/$label.plist"
   dst="/Library/LaunchDaemons/$label.plist"
   tmp=$(mktemp /tmp/localcode-plist.XXXXXX)
-  sed -e "s|__CHECKOUT__|$PWD|g" -e "s|__MACHINE__|$MACHINE|g" -e "s|__USER__|$SERVE_USER|g" \
-      -e "s|__HOME__|$SERVE_HOME|g" -e "s|__PATH__|$SERVE_PATH|g" "$src" > "$tmp"
+  sed -e "s|__CHECKOUT__|$PWD|g" -e "s|__LIBEXEC__|$LIBEXEC|g" -e "s|__MACHINE__|$ROOT_MACHINE|g" \
+      -e "s|__USER__|$SERVE_USER|g" -e "s|__HOME__|$SERVE_HOME|g" -e "s|__PATH__|$SERVE_PATH|g" \
+      "$src" > "$tmp"
   # Rendered and compared before anything is written: rewriting an identical plist and
   # bootstrapping it again would restart the server on every run of this script, which is a
   # loaded model dropped for nothing.
@@ -152,7 +212,7 @@ for label in $LABELS; do
   echo "install: installed $dst" >&2
 done
 
-echo "install: the link is $LINK_IF at $LINK_ADDR, from $MACHINE; it reconciles every 30 s" >&2
+echo "install: the link is $LINK_IF at $LINK_ADDR, from $ROOT_MACHINE; it reconciles every 30 s" >&2
 if [ "$LINK_ONLY" = 0 ]; then
   echo "install: the cap applies at boot; check /Library/Logs/localcode/gpucap.log now" >&2
   echo "install: the server logs to /Library/Logs/localcode/serve.log" >&2

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Hold the node's end of the USB link to the laptop. Run at boot and every 30 s by
-# com.localcode.link.
+# com.localcode.link, as root — from the root-owned copy scripts/node/install.sh puts under
+# /usr/local/libexec/localcode, never from the checkout, so an edit here reaches the daemon
+# only when install.sh is run again.
 #
 # It reconciles rather than applies once: `ifconfig` loses the address on a replug as well as
 # on a reboot, and a job that ran at load has no way to notice. Nothing is logged when the
@@ -13,7 +15,7 @@ NETMASK="${NETMASK:-255.255.255.0}"
 
 # Assigned first, then split: a here-string from a failed substitution still reads as one
 # empty line, which would take an unset interface to ifconfig instead of stopping here.
-link=$(MACHINE_FILE="$MACHINE" python3 -c '
+link=$(MACHINE_FILE="$MACHINE" python3 -I -c '
 import json, os, sys
 path = os.environ["MACHINE_FILE"]
 try:

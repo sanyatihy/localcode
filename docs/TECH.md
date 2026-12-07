@@ -157,6 +157,17 @@ cap as root, since the sysctl needs root and no raise survives a reboot, and
 with `HOST=0.0.0.0`. `scripts/node/install.sh` substitutes the
 checkout, the serving user and the machine file's link into the plists and bootstraps them,
 refusing unless `LOCALCODE_NODE=1` and refusing a value `sed` or XML would read as syntax.
+**Root runs only root-owned files.** The link and the cap run as root, so they run copies
+`install.sh` puts in `/usr/local/libexec/localcode`, root:wheel and writable by root alone, in
+the repository's layout: `link.sh`, `cap.sh` with the `lib.sh`, `gpuraise.sh` and `gpulimit.sh`
+it sources and execs, and the machine file, which both plists name by its copy. Neither plist
+names the checkout or a working directory in it, since anything running as the owner could
+rewrite a file there and be run as root within one 30-second reconcile. `install.sh` refuses
+when a directory above the copies is a symlink, is not root's, or is group- or world-writable,
+runs on the system PATH rather than Homebrew's, and reads the machine file with `python3 -I`.
+A pull reaches root only when `install.sh` is run again; the link picks a new copy up at its
+next reconcile and the cap at the next boot. The server runs as the serving user, so it runs
+from the checkout, which that user may already write.
 `stop.sh` stops the server whenever the daemon is loaded, since a daemon between restart
 attempts has no process to find.
 

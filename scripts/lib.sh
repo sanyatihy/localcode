@@ -98,10 +98,11 @@ wait_healthy() {
 # a judgement about one machine's desk rather than a reading. Here rather than in each caller:
 # gpuraise.sh refuses a raise that goes under it and rungs.sh holds it back from the ladder,
 # and two answers to one number is how a node gets laddered on a laptop's desk. An integer —
-# both callers do shell arithmetic with it.
+# both callers do shell arithmetic with it. -I because the cap daemon runs this as root, and a
+# bare -c imports from the working directory first.
 reserve_gb() {
   if [ -n "${RESERVE_GB:-}" ]; then printf '%s' "$RESERVE_GB"; return 0; fi
-  python3 -c '
+  python3 -I -c '
 import json, sys
 try:
     print(json.load(open(sys.argv[1]))["reserve_gb"])

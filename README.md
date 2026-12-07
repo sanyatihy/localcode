@@ -220,8 +220,8 @@ here is an M5 Max with 36 GB on a USB cable to the laptop; it serves
 sudo MACHINE=config/machine.json ./scripts/node/install.sh --link-only
 ```
 
-That installs `com.localcode.link` here, reading `en14` and `10.99.0.1` from
-[`config/machine.json`](config/machine.json) and reapplying them every 30 seconds. For a
+That installs `com.localcode.link` here, reading `en14` and `10.99.0.1` from a root-owned
+copy of [`config/machine.json`](config/machine.json) and reapplying them every 30 seconds. For a
 one-off instead, `sudo ifconfig en14 inet 10.99.0.1 netmask 255.255.255.0`, which is gone at
 the next reboot or replug. `en14` is an `AppleUSBNCMData` interface with no `networksetup`
 hardware port, so `networksetup` cannot manage it. The node's end, `anpi2` at `10.99.0.2`,
@@ -269,6 +269,16 @@ sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/install.sh
 `com.localcode.link` sets `anpi2` to `10.99.0.2` at every boot, `com.localcode.gpucap`
 applies the GPU wired cap as root, and `com.localcode.serve` serves `config/node.env` as the
 serving user bound to `0.0.0.0`. All three log to `/Library/Logs/localcode/`.
+
+The two that run as root run copies `install.sh` puts in `/usr/local/libexec/localcode`, owned
+by root, never the checkout, which anything running as you can write. So after a pull that
+changes `link.sh`, `cap.sh`, the scripts they run or the machine file, run `install.sh` again
+on each machine; until then root keeps running the old copy. To check what root runs:
+
+```sh
+ls -lR /usr/local/libexec/localcode
+plutil -p /Library/LaunchDaemons/com.localcode.link.plist
+```
 
 The serving daemon is gated on a switch file, `~/.local/state/localcode/serve.on` in the
 serving user's home: launchd keeps the server up while that file is there and leaves it down

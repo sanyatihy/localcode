@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Apply the node's GPU wired cap. Run as root at boot by com.localcode.gpucap, because
-# `iogpu.wired_limit_mb` does not survive a reboot and the sysctl needs root.
+# `iogpu.wired_limit_mb` does not survive a reboot and the sysctl needs root. What runs is the
+# root-owned copy scripts/node/install.sh puts under /usr/local/libexec/localcode, with the
+# scripts this sources and execs beside it, so an edit here reaches the daemon only when
+# install.sh is run again.
 #
 # The value is total memory less the machine file's reserve, computed here rather than
 # written into the plist: the reserve is a measurement 0056 takes on the node, and a number

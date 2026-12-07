@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -386,6 +388,26 @@ func TestLadderFillsEverySlotAtOnceAndOneFailureFailsTheRung(t *testing.T) {
 	}
 }
 
+// testCheckout stands for the owner's checkout: a path in a home, which the owner and anything
+// running as the owner can write.
+const testCheckout = "/Users/owner/Developer/localcode"
+
+// installVar reads a fixed assignment out of scripts/node/install.sh — LIBEXEC and the lists
+// of files root's daemons run — so a test checks the script's own values rather than a copy.
+// The assignment has to be a literal: a value the environment could override is no guarantee.
+func installVar(t *testing.T, name string) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("node", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^` + name + `="?([^"$\n]*)"?$`).FindSubmatch(body)
+	if m == nil {
+		t.Fatalf("install.sh assigns no literal %s", name)
+	}
+	return string(m[1])
+}
+
 // renderNodePlist substitutes the placeholders scripts/node/install.sh substitutes, so what
 // a test reads is what that script would install rather than the template. The values are a
 // test's own: install.sh refuses anything sed or XML would read as syntax, so a plain path
@@ -396,9 +418,11 @@ func renderNodePlist(t *testing.T, label, home string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	libexec := installVar(t, "LIBEXEC")
 	rendered := strings.NewReplacer(
-		"__CHECKOUT__", "/opt/localcode",
-		"__MACHINE__", "config/machine-m5max-36gb.json",
+		"__CHECKOUT__", testCheckout,
+		"__LIBEXEC__", libexec,
+		"__MACHINE__", libexec+"/config/machine-m5max-36gb.json",
 		"__USER__", "server",
 		"__HOME__", home,
 		"__PATH__", "/opt/homebrew/bin:/usr/bin:/bin",
@@ -452,6 +476,168 @@ func TestTheNodesPlistsRenderValidAndTheServerIsGatedOnTheSwitchAlone(t *testing
 	}
 	if alive, ok := state[home+"/.local/state/localcode/serve.on"]; !ok || alive != true {
 		t.Errorf("KeepAlive watches %v, not the serving user's switch", state)
+	}
+}
+
+// plistPaths collects every absolute path a plist names, keys included: PathState's are.
+func plistPaths(v any, into *[]string) {
+	switch v := v.(type) {
+	case string:
+		if strings.HasPrefix(v, "/") {
+			*into = append(*into, v)
+		}
+	case []any:
+		for _, e := range v {
+			plistPaths(e, into)
+		}
+	case map[string]any:
+		for k, e := range v {
+			plistPaths(k, into)
+			plistPaths(e, into)
+		}
+	}
+}
+
+// Root runs only root-owned files. A daemon with no UserName runs as root, and a path it
+// names in the checkout — its program, a working directory, a machine file — is one the owner
+// and every process running as the owner can rewrite, which is root to anything that can write
+// a file there within one StartInterval. So every path such a plist names is under LIBEXEC,
+// and every directory above LIBEXEC is root's and writable by nobody else. The logs are the one
+// other place, and they are written rather than run or read.
+func TestRootDaemonsNameOnlyRootOwnedPaths(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("plutil is macOS's, and so are the daemons these describe")
+	}
+	libexec := installVar(t, "LIBEXEC")
+	if !filepath.IsAbs(libexec) || filepath.Clean(libexec) != libexec {
+		t.Fatalf("LIBEXEC %q is not a clean absolute path", libexec)
+	}
+	// What exists of it on the machine running this is read, not assumed: a /usr/local an
+	// Intel-era Homebrew took is the owner's, and install.sh refuses it the same way.
+	for dir := filepath.Dir(libexec); ; dir = filepath.Dir(dir) {
+		if fi, err := os.Lstat(dir); err == nil {
+			st, _ := fi.Sys().(*syscall.Stat_t)
+			if fi.Mode()&os.ModeSymlink != 0 || st == nil || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+				t.Errorf("%s, above LIBEXEC, is not root's alone: %v", dir, fi.Mode())
+			}
+		}
+		if dir == "/" {
+			break
+		}
+	}
+
+	rootDaemons := 0
+	for _, label := range strings.Fields(installVar(t, "LABELS")) {
+		out, err := exec.Command("plutil", "-convert", "json", "-o", "-",
+			renderNodePlist(t, label, "/Users/server")).Output()
+		if err != nil {
+			t.Fatalf("reading %s: %v", label, err)
+		}
+		var plist map[string]any
+		if err := json.Unmarshal(out, &plist); err != nil {
+			t.Fatalf("%s: %v\n%s", label, err, out)
+		}
+		if user, ok := plist["UserName"].(string); ok && user != "root" {
+			continue // runs as that user, whose own checkout it may run
+		}
+		rootDaemons++
+		args, _ := plist["ProgramArguments"].([]any)
+		if len(args) == 0 || !strings.HasPrefix(args[0].(string), libexec+"/") {
+			t.Errorf("%s runs %v as root, not a copy under %s", label, args, libexec)
+		}
+		var paths []string
+		plistPaths(plist, &paths)
+		for _, p := range paths {
+			if !strings.HasPrefix(p, libexec+"/") && !strings.HasPrefix(p, "/Library/Logs/localcode/") {
+				t.Errorf("%s runs as root and names %s, which is not under %s", label, p, libexec)
+			}
+		}
+	}
+	if rootDaemons < 2 {
+		t.Errorf("found %d daemons running as root; the link and the cap both do", rootDaemons)
+	}
+}
+
+// copyRootFiles lays out what install.sh copies for root, from this checkout into dir, the
+// way it lays it out under LIBEXEC.
+func copyRootFiles(t *testing.T, dir string, lists ...string) {
+	t.Helper()
+	for _, list := range lists {
+		for _, f := range strings.Fields(installVar(t, list)) {
+			src := filepath.Join("..", f)
+			body, err := os.ReadFile(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst := filepath.Join(dir, f)
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dst, body, fi.Mode().Perm()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// The copies are only safe if they are whole: a root daemon that sourced or execed a script
+// install.sh did not copy would fail at boot — or, with a path into the checkout, run the
+// owner's file after all. So each daemon is run from a copy of exactly what install.sh lists,
+// with the machine file beside it and the checkout out of reach of its relative paths.
+func TestRootDaemonsRunFromTheirCopiesAlone(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the cap is a macOS sysctl, and gpuraise.sh refuses elsewhere")
+	}
+	libexec := t.TempDir()
+	machine := filepath.Join(libexec, "config", "machine.json")
+	if err := os.MkdirAll(filepath.Dir(machine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(machine, []byte(`{"link_interface": "anpi9", "link_address": "10.9.9.2", "reserve_gb": 4}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 32 GiB, no cap set, and Metal's derived 21,845 MiB: the cap raises to 32 GiB less 4.
+	path, sudoLog := stubPATH(t, "34359738368", "0")
+	stubs := strings.SplitN(path, string(os.PathListSeparator), 2)[0]
+	ifconfigLog := filepath.Join(stubs, "ifconfig.log")
+	for name, body := range map[string]string{
+		"ifconfig": "#!/bin/sh\n[ $# -gt 1 ] && echo \"$@\" >> \"" + ifconfigLog + "\"\nexit 0\n",
+		"swift":    "#!/bin/sh\ncat >/dev/null\necho 22906503168\n",
+	} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(script string, lists ...string) string {
+		t.Helper()
+		copyRootFiles(t, libexec, lists...)
+		cmd := exec.Command(filepath.Join(libexec, script))
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "PATH="+path, "MACHINE="+machine)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s from its copy: %v\n%s", script, err, out)
+		}
+		return string(out)
+	}
+
+	run("scripts/node/link.sh", "LINK_FILES")
+	if log, _ := os.ReadFile(ifconfigLog); !strings.Contains(string(log), "anpi9 inet 10.9.9.2 netmask") {
+		t.Errorf("the link's copy did not set the copied machine file's address: %q", log)
+	}
+
+	out := run("scripts/node/cap.sh", "CAP_FILES")
+	if log, _ := os.ReadFile(sudoLog); !strings.Contains(string(log), "iogpu.wired_limit_mb=28672") {
+		t.Errorf("the cap's copy did not raise to 32 GiB less the copied reserve: %q\n%s", log, out)
+	}
+	// Read through the copied gpulimit.sh: gpuraise.sh goes on to raise when that read fails,
+	// so the raise alone does not prove the copy was whole.
+	if !strings.Contains(out, "was 21845 MiB (metal)") {
+		t.Errorf("the cap's copy did not read the derived cap through its own gpulimit.sh:\n%s", out)
 	}
 }
 
