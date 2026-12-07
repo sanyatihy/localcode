@@ -170,6 +170,15 @@ for field in "checkout path=$PWD" "machine file=$MACHINE" "serving user=$SERVE_U
   esac
 done
 
+# Every directory root's files will live in is checked before anything is changed, so a
+# refusal leaves the machine as it found it. The log directory's reasons are below.
+LOGS="$R/Library/Logs/localcode"
+ensure_root_dir "$(dirname "$LOGS")"
+if [ -L "$LOGS" ] || { [ -e "$LOGS" ] && [ ! -d "$LOGS" ]; }; then
+  echo "install: $LOGS is a symlink or not a directory; remove it, then run this again" >&2
+  exit 2
+fi
+
 # Root's copies, before any plist names them. Every directory from / down to LIBEXEC's parent
 # has to be root's alone, or a copy there is no safer than the checkout: an Intel-era Homebrew
 # that took /usr/local is refused rather than written into. LIBEXEC itself is built afresh in
@@ -240,12 +249,6 @@ echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 # hard link where link.log or gpucap.log goes, and root's output would be appended to whatever
 # it named. /Library/Logs is checked rather than assumed: where it is group-writable, as it
 # may be for admin, this refuses rather than writes there.
-LOGS="$R/Library/Logs/localcode"
-ensure_root_dir "$(dirname "$LOGS")"
-if [ -L "$LOGS" ] || { [ -e "$LOGS" ] && [ ! -d "$LOGS" ]; }; then
-  echo "install: $LOGS is a symlink or not a directory; remove it, then run this again" >&2
-  exit 2
-fi
 # An earlier install gave the directory to the serving user. Its parent is root's alone, so
 # it is renamed aside whole, never walked, and a fresh one made in its place.
 if [ -d "$LOGS" ] && [ "$(stat -f %u "$LOGS")" != "$ROOT_UID" ]; then

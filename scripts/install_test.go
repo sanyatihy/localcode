@@ -617,3 +617,20 @@ func TestRootRefusesAMachineFileValueThatIsNotWhatItClaims(t *testing.T) {
 		t.Errorf("link.sh configured an interface from a value it should have refused: %s", log)
 	}
 }
+
+// A refusal over the logs comes before anything is installed, so it leaves no copies either.
+func TestInstallRefusesOverTheLogsBeforeCopyingAnything(t *testing.T) {
+	root := testRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "Library", "Logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "Library", "Logs"), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if in := runInstall(t, root, nil); in.err == nil {
+		t.Fatalf("install.sh wrote logs under a group-writable /Library/Logs:\n%s", in.out)
+	}
+	if copies, _ := filepath.Glob(filepath.Join(root, "usr", "local", "libexec", "*")); len(copies) > 0 {
+		t.Errorf("a refused install left %v", copies)
+	}
+}
