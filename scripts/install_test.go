@@ -356,3 +356,30 @@ func TestRootRunsBashByItsPath(t *testing.T) {
 		}
 	}
 }
+
+// refused runs install.sh into a fresh root, prepared by setup, and wants it to refuse with
+// a message naming why — and to have written no plist, so a refusal never half-installs.
+func refused(t *testing.T, setup func(root string), want string, args []string, env ...string) {
+	t.Helper()
+	root := testRoot(t)
+	if setup != nil {
+		setup(root)
+	}
+	in := runInstall(t, root, args, env...)
+	if in.err == nil {
+		t.Fatalf("install.sh succeeded, want a refusal naming %q:\n%s", want, in.out)
+	}
+	if !strings.Contains(in.out, want) {
+		t.Errorf("install.sh refused without naming %q:\n%s", want, in.out)
+	}
+	if plists, _ := filepath.Glob(filepath.Join(root, "Library", "LaunchDaemons", "*.plist")); len(plists) > 0 {
+		t.Errorf("a refused install wrote %v", plists)
+	}
+}
+
+// The server runs as the serving user so that what it runs from the checkout is that user's
+// and nobody else's; root under any name would undo that.
+func TestInstallRefusesARootServingUser(t *testing.T) {
+	refused(t, nil, "is uid 0", nil, "SERVE_USER=root")
+	refused(t, nil, "no such user", nil, "SERVE_USER=nobody-localcode-test")
+}

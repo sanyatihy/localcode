@@ -66,7 +66,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] localcode's gate passes on this Mac: shellcheck 0.12's SC2337 lines are fed by here-strings, and `make` runs the toolchain go.mod names
 - [x] install.sh and every script root runs start from /bin/bash and the system PATH, never the owner's
 - [x] The tests run install.sh itself into a test root and check the plists and copies it writes
-- [ ] install.sh refuses a serving user whose uid is 0
+- [x] install.sh refuses a serving user whose uid is 0
 - [ ] A directory with an ACL granting write to anyone is refused like a writable one
 - [ ] install.sh builds LIBEXEC afresh in a verified parent and swaps it in, never changing ownership across an existing tree
 - [ ] install.sh refuses a symlinked or non-root log directory and gives root's logs fresh root-owned files

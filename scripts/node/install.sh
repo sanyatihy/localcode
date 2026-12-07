@@ -88,6 +88,12 @@ if [ "$LINK_ONLY" = 0 ]; then
   # assumed when it is not: the daemon reads the weights out of this user's cache.
   SERVE_USER="${ASKED_USER:-${SUDO_USER:-}}"
   [ -n "$SERVE_USER" ] || { echo "install: name the serving user in SERVE_USER" >&2; exit 2; }
+  # By uid, not by name: any account with uid 0 is root, and a server run as root would put
+  # the checkout it runs from back in root's hands.
+  serve_uid=$(id -u "$SERVE_USER" 2>/dev/null) || { echo "install: no such user: $SERVE_USER" >&2; exit 2; }
+  [ "$serve_uid" != 0 ] || {
+    echo "install: $SERVE_USER is uid 0, and the server never runs as root; name the serving user in SERVE_USER" >&2
+    exit 2; }
   # cut rather than awk: a home with a space in it is read whole and then refused below,
   # where awk would have silently substituted its first word into the plist.
   SERVE_HOME=$(dscl . -read "/Users/$SERVE_USER" NFSHomeDirectory 2>/dev/null | cut -d' ' -f2-)
