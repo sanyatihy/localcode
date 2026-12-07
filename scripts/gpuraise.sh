@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Apply or undo a raise of the GPU wired cap, and refuse one the system cannot survive.
 #
 # `iogpu.wired_limit_mb` is the budget Metal allocates the model's buffers from. 0042 exists

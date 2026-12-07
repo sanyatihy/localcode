@@ -549,6 +549,13 @@ func TestRootDaemonsNameOnlyRootOwnedPaths(t *testing.T) {
 		if !strings.HasPrefix(program, libexec+"/") {
 			t.Errorf("%s runs %v as root, not a copy under %s", label, args, libexec)
 		}
+		// Every command root runs is looked up on this PATH, so it names the system's own
+		// directories and nothing the owner can write.
+		env, _ := plist["EnvironmentVariables"].(map[string]any)
+		if env["PATH"] != systemPATH {
+			t.Errorf("%s runs as root on PATH %v, not %s", label, env["PATH"], systemPATH)
+		}
+		delete(env, "PATH")
 		var paths []string
 		plistPaths(plist, &paths)
 		for _, p := range paths {
@@ -560,7 +567,28 @@ func TestRootDaemonsNameOnlyRootOwnedPaths(t *testing.T) {
 	if rootDaemons < 2 {
 		t.Errorf("found %d daemons running as root; the link and the cap both do", rootDaemons)
 	}
+	// An interpreter found through PATH is found through the caller's PATH, which under sudo
+	// is the owner's: install.sh and each script root runs name bash by its path.
+	for _, f := range append(strings.Fields(installVar(t, "LINK_FILES")+" "+installVar(t, "CAP_FILES")), "scripts/node/install.sh") {
+		body, err := os.ReadFile(filepath.Join("..", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(filepath.Join("..", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode()&0o111 == 0 {
+			continue // sourced, so its first line is never read as an interpreter
+		}
+		if !strings.HasPrefix(string(body), "#!/bin/bash\n") {
+			t.Errorf("%s runs as root and does not start with #!/bin/bash", f)
+		}
+	}
 }
+
+// systemPATH is the macOS system's own directories, which only root can write.
+const systemPATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 // copyRootFiles lays out what install.sh copies for root, from this checkout into dir, the
 // way it lays it out under LIBEXEC.

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Install the node's three LaunchDaemons: the link address, the GPU cap as root at boot, and
 # the server as the serving user with restart on failure.
 #
@@ -18,13 +18,15 @@
 # --link-only installs the link daemon and nothing else, which is what the laptop end of the
 # cable needs: it loses its address on a replug too, and `networksetup` cannot manage that
 # interface either. It is not a node's configuration, so it does not ask to be told it is one.
-set -euo pipefail
-cd "$(dirname "$0")/../.."
 
-# The system's own tools only. This runs as root, and Homebrew's prefix belongs to the owner:
-# its python3, or `brew shellenv` itself, would be the owner's code run as root.
+# The system's own tools only, before anything else is looked up: this runs as root, and sudo
+# here keeps the owner's PATH, whose Homebrew prefix and the like belong to the owner — its
+# python3, or `brew shellenv` itself, would be the owner's code run as root. /bin/bash in the
+# first line for the same reason.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
+set -euo pipefail
+cd "$(dirname "$0")/../.."
 
 # Fixed rather than read from the environment: where root's copies live is the guarantee,
 # and every directory above it is checked to be root's before anything is copied there.

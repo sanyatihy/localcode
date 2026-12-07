@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # The ceiling on what the GPU may wire, in MiB, and where the number came from.
 #
 # `sysctl iogpu.wired_limit_mb` answers 0 on an untouched machine, and 0 does not mean

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Hold the node's end of the USB link to the laptop. Run at boot and every 30 s by
 # com.localcode.link, as root — from the root-owned copy scripts/node/install.sh puts under
 # /usr/local/libexec/localcode, never from the checkout, so an edit here reaches the daemon
