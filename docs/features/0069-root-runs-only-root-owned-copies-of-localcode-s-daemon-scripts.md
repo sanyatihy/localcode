@@ -1,9 +1,9 @@
 ---
 id: 0069
 title: Root runs only root-owned copies of localcode's daemon scripts
-status: Draft
+status: Submitted
 created: 2026-12-07
-submitted:
+submitted: 2026-12-07
 needs:
 ---
 
