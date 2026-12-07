@@ -102,10 +102,31 @@ for field in "checkout path=$PWD" "machine file=$MACHINE" "serving user=$SERVE_U
   esac
 done
 
-# The daemons write here as two different users, so the directory is made once and owned by
-# the one that is not root.
-mkdir -p /Library/Logs/localcode
-[ "$LINK_ONLY" = 1 ] || chown "$SERVE_USER" /Library/Logs/localcode
+# The daemons write here as two different users, and the directory is root's alone: one the
+# serving user owned let that user leave a symlink or a hard link where link.log or gpucap.log
+# goes, and launchd would append root's output to whatever it named. The server's log is the
+# one file the serving user owns, made here because that user cannot create one in here.
+LOGS=/Library/Logs/localcode
+mkdir -p "$LOGS"
+chown root:wheel "$LOGS"
+chmod 755 "$LOGS"
+# What the directory may hold from when it was the serving user's: a log that is not a plain
+# file with one link is removed rather than written through, or chowned through.
+for log in link.log gpucap.log serve.log; do
+  log="$LOGS/$log"
+  if [ -d "$log" ] && [ ! -L "$log" ]; then
+    echo "install: $log is a directory; remove it, then run this again" >&2
+    exit 2
+  fi
+  if [ -L "$log" ] || { [ -e "$log" ] && { [ ! -f "$log" ] || [ "$(stat -f %l "$log")" != 1 ]; }; }; then
+    rm -f "$log"
+    echo "install: removed $log, which was not a plain file with one link" >&2
+  fi
+done
+if [ "$LINK_ONLY" = 0 ]; then
+  touch "$LOGS/serve.log"
+  chown -h "$SERVE_USER" "$LOGS/serve.log"
+fi
 
 # Root's copies, before any plist names them. Every directory from / down to LIBEXEC has to
 # be root's and writable by nobody else, or a copy there is no safer than the checkout: an

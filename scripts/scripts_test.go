@@ -503,7 +503,7 @@ func plistPaths(v any, into *[]string) {
 // and every process running as the owner can rewrite, which is root to anything that can write
 // a file there within one StartInterval. So every path such a plist names is under LIBEXEC,
 // and every directory above LIBEXEC is root's and writable by nobody else. The logs are the one
-// other place, and they are written rather than run or read.
+// other place: they are written rather than run or read, in a directory install.sh keeps root's.
 func TestRootDaemonsNameOnlyRootOwnedPaths(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("plutil is macOS's, and so are the daemons these describe")
