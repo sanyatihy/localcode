@@ -53,22 +53,47 @@ esac
   echo "         configuration and would take over a machine somebody works at. Set LOCALCODE_NODE=1" >&2
   echo "         on the node to confirm that is what this machine is, or pass --link-only." >&2
   exit 2; }
-[ "$(id -u)" = "0" ] || { echo "install: writing /Library/LaunchDaemons needs root; run under sudo" >&2; exit 2; }
 
+# LOCALCODE_TEST_ROOT is scripts/scripts_test.go's: it runs this script without root, with
+# every path it writes under that directory, the caller rather than root as the owner every
+# check expects, and launchd left alone. What the plists say is unchanged by it, so the test
+# reads what a real install writes. Refused under root, so a real install never takes it.
+R="${LOCALCODE_TEST_ROOT:-}"
+ROOT_UID=0
+if [ -n "$R" ]; then
+  [ "$(id -u)" != 0 ] || { echo "install: LOCALCODE_TEST_ROOT is for tests, never under root" >&2; exit 2; }
+  case "$R" in /*) ;; *) echo "install: LOCALCODE_TEST_ROOT must be absolute" >&2; exit 2 ;; esac
+  ROOT_UID=$(id -u)
+else
+  [ "$(id -u)" = "0" ] || { echo "install: writing /Library/LaunchDaemons needs root; run under sudo" >&2; exit 2; }
+fi
+# Root's ownership, given where it is not a test's to give.
+own() { [ -n "$R" ] || chown "$@"; }
+# A command run as another user, which in a test is the caller already.
+as_user() { # user cmd...
+  local user="$1"
+  shift
+  if [ -n "$R" ]; then "$@"; else sudo -u "$user" -- "$@"; fi
+}
+
+# What the caller named, read before the defaults below replace it: blanking these first is
+# how SERVE_USER and SERVE_PATH were ignored whatever the command line said.
+ASKED_USER="${SERVE_USER:-}"
+ASKED_PATH="${SERVE_PATH:-}"
 SERVE_USER=""
 SERVE_HOME=""
 SERVE_PATH=""
 if [ "$LINK_ONLY" = 0 ]; then
   # SUDO_USER is who ran sudo, which on the node is the serving user. Named rather than
   # assumed when it is not: the daemon reads the weights out of this user's cache.
-  SERVE_USER="${SERVE_USER:-${SUDO_USER:-}}"
+  SERVE_USER="${ASKED_USER:-${SUDO_USER:-}}"
   [ -n "$SERVE_USER" ] || { echo "install: name the serving user in SERVE_USER" >&2; exit 2; }
   # cut rather than awk: a home with a space in it is read whole and then refused below,
   # where awk would have silently substituted its first word into the plist.
   SERVE_HOME=$(dscl . -read "/Users/$SERVE_USER" NFSHomeDirectory 2>/dev/null | cut -d' ' -f2-)
   [ -n "$SERVE_HOME" ] || { echo "install: no such user: $SERVE_USER" >&2; exit 2; }
   # launchd's own PATH carries no Homebrew, and llama-server is Homebrew's.
-  SERVE_PATH="${SERVE_PATH:-/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
+  SERVE_PATH="${ASKED_PATH:-/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
 fi
 
 # The link is the machine file's, not this script's: scripts/node/link.sh reads it at every
@@ -108,9 +133,9 @@ done
 # serving user owned let that user leave a symlink or a hard link where link.log or gpucap.log
 # goes, and launchd would append root's output to whatever it named. The server's log is the
 # one file the serving user owns, made here because that user cannot create one in here.
-LOGS=/Library/Logs/localcode
+LOGS="$R/Library/Logs/localcode"
 mkdir -p "$LOGS"
-chown root:wheel "$LOGS"
+own root:wheel "$LOGS"
 chmod 755 "$LOGS"
 # What the directory may hold from when it was the serving user's: a log that is not a plain
 # file with one link is removed rather than written through, or chowned through.
@@ -127,7 +152,7 @@ for log in link.log gpucap.log serve.log; do
 done
 if [ "$LINK_ONLY" = 0 ]; then
   touch "$LOGS/serve.log"
-  chown -h "$SERVE_USER" "$LOGS/serve.log"
+  own -h "$SERVE_USER" "$LOGS/serve.log"
 fi
 
 # Root's copies, before any plist names them. Every directory from / down to LIBEXEC has to
@@ -135,40 +160,42 @@ fi
 # Intel-era Homebrew that took /usr/local is refused rather than written into. The ancestors
 # are read before anything is made beneath them, and what is missing is made here as root;
 # LIBEXEC itself is this script's, so it is made root's rather than read.
-dir="$LIBEXEC"
+dir="$R$LIBEXEC"
 while :; do
   # A link in the path is refused rather than followed: what it points into is not checked.
   if [ -L "$dir" ]; then
     echo "install: $dir is a symlink, so root's copies would land wherever it points" >&2
     exit 2
   fi
-  if [ -e "$dir" ] && [ "$dir" != "$LIBEXEC" ]; then
+  if [ -e "$dir" ] && [ "$dir" != "$R$LIBEXEC" ]; then
     read -r uid mode <<<"$(stat -f '%u %Lp' "$dir")"
-    if [ "$uid" != 0 ] || (( 8#$mode & 8#022 )); then
+    if [ "$uid" != "$ROOT_UID" ] || (( 8#$mode & 8#022 )); then
       echo "install: $dir is not root's alone (uid $uid, mode $mode), so root's copies cannot live under it" >&2
       exit 2
     fi
   fi
-  [ "$dir" != / ] || break
+  [ "$dir" != / ] && [ "$dir" != "$R" ] || break
   dir=$(dirname "$dir")
 done
 umask 022
-mkdir -p "$LIBEXEC"
-chown -R root:wheel "$LIBEXEC"
-chmod -R go-w "$LIBEXEC"
+mkdir -p "$R$LIBEXEC"
+own -R root:wheel "$R$LIBEXEC"
+chmod -R go-w "$R$LIBEXEC"
 root_files="$LINK_FILES"
 [ "$LINK_ONLY" = 1 ] || root_files="$root_files $CAP_FILES"
 for f in $root_files; do
-  mkdir -p "$LIBEXEC/$(dirname "$f")"
+  mkdir -p "$R$LIBEXEC/$(dirname "$f")"
   mode=644
   if [ -x "$f" ]; then mode=755; fi
   # -S replaces by rename, so the link's next reconcile never reads a half-written script.
-  install -S -o root -g wheel -m "$mode" "$f" "$LIBEXEC/$f"
+  install -S -m "$mode" "$f" "$R$LIBEXEC/$f"
+  own root:wheel "$R$LIBEXEC/$f"
 done
 # Named by its basename only: a MACHINE outside config/ still lands where the plists look.
 ROOT_MACHINE="$LIBEXEC/config/$(basename "$MACHINE")"
-mkdir -p "$LIBEXEC/config"
-install -S -o root -g wheel -m 644 "$MACHINE" "$ROOT_MACHINE"
+mkdir -p "$R$LIBEXEC/config"
+install -S -m 644 "$MACHINE" "$R$ROOT_MACHINE"
+own root:wheel "$R$ROOT_MACHINE"
 echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 
 # Whether the server is installed here for the first time, read before the plist is
@@ -179,7 +206,7 @@ SERVE_SWITCH=""
 FIRST_SERVE_INSTALL=0
 if [ "$LINK_ONLY" = 0 ]; then
   SERVE_SWITCH="$SERVE_HOME/.local/state/localcode/serve.on"
-  grep -qF "$SERVE_SWITCH" /Library/LaunchDaemons/com.localcode.serve.plist 2>/dev/null ||
+  grep -qF "$SERVE_SWITCH" "$R/Library/LaunchDaemons/com.localcode.serve.plist" 2>/dev/null ||
     FIRST_SERVE_INSTALL=1
 fi
 
@@ -190,8 +217,8 @@ fi
 # Created as the serving user rather than as root, even though this runs under sudo: what it
 # buys is a stop that needs no password, and a root-owned file is one only root can remove.
 if [ "$FIRST_SERVE_INSTALL" = 1 ]; then
-  sudo -u "$SERVE_USER" mkdir -p "$(dirname "$SERVE_SWITCH")"
-  sudo -u "$SERVE_USER" touch "$SERVE_SWITCH"
+  as_user "$SERVE_USER" mkdir -p "$(dirname "$R$SERVE_SWITCH")"
+  as_user "$SERVE_USER" touch "$R$SERVE_SWITCH"
   echo "install: the serving switch is $SERVE_SWITCH; removing it stops the server" >&2
 fi
 
@@ -200,9 +227,10 @@ fi
 LABELS="com.localcode.link com.localcode.gpucap com.localcode.serve"
 [ "$LINK_ONLY" = 0 ] || LABELS="com.localcode.link"
 
+[ -z "$R" ] || mkdir -p "$R/Library/LaunchDaemons"
 for label in $LABELS; do
   src="scripts/node/$label.plist"
-  dst="/Library/LaunchDaemons/$label.plist"
+  dst="$R/Library/LaunchDaemons/$label.plist"
   tmp=$(mktemp /tmp/localcode-plist.XXXXXX)
   sed -e "s|__CHECKOUT__|$PWD|g" -e "s|__LIBEXEC__|$LIBEXEC|g" -e "s|__MACHINE__|$ROOT_MACHINE|g" \
       -e "s|__USER__|$SERVE_USER|g" -e "s|__HOME__|$SERVE_HOME|g" -e "s|__PATH__|$SERVE_PATH|g" \
@@ -210,6 +238,10 @@ for label in $LABELS; do
   # Rendered and compared before anything is written: rewriting an identical plist and
   # bootstrapping it again would restart the server on every run of this script, which is a
   # loaded model dropped for nothing.
+  if [ -n "$R" ]; then
+    mv "$tmp" "$dst"
+    continue
+  fi
   if [ -f "$dst" ] && cmp -s "$tmp" "$dst"; then
     rm -f "$tmp"
     if launchctl print "system/$label" >/dev/null 2>&1; then

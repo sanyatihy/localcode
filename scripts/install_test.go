@@ -1,0 +1,358 @@
+package scripts
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// systemPATH is the macOS system's own directories, which only root can write.
+const systemPATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+// installVar reads a fixed assignment out of scripts/node/install.sh — LIBEXEC, LABELS and the
+// lists of files root's daemons run — so a test checks the script's own values rather than a
+// copy. The assignment has to be a literal: a value the environment could override is no
+// guarantee.
+func installVar(t *testing.T, name string) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("node", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^` + name + `="?([^"$\n]*)"?$`).FindSubmatch(body)
+	if m == nil {
+		t.Fatalf("install.sh assigns no literal %s", name)
+	}
+	return string(m[1])
+}
+
+// installed is one run of scripts/node/install.sh under LOCALCODE_TEST_ROOT: the script
+// itself, writing what a real install writes under root instead of the system's paths.
+type installed struct {
+	root, out string
+	err       error
+}
+
+func runInstall(t *testing.T, root string, args []string, env ...string) installed {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		t.Skip("install.sh installs LaunchDaemons, and reads users and plists through macOS tools")
+	}
+	script, err := filepath.Abs(filepath.Join("node", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(script, args...)
+	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_ROOT="+root, "LOCALCODE_NODE=1",
+		"SERVE_USER="+me.Username)
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
+	return installed{root, string(out), err}
+}
+
+// testRoot is a fresh directory with no symlink above it that install.sh would walk into.
+func testRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// install runs a full install and fails the test when it does not succeed.
+func install(t *testing.T, args ...string) installed {
+	t.Helper()
+	in := runInstall(t, testRoot(t), args)
+	if in.err != nil {
+		t.Fatalf("install.sh %v: %v\n%s", args, in.err, in.out)
+	}
+	return in
+}
+
+// plist reads an installed plist through plutil, which is what launchd's own parse is
+// closest to: a file it cannot read is a daemon that never starts.
+func (in installed) plist(t *testing.T, label string) map[string]any {
+	t.Helper()
+	path := filepath.Join(in.root, "Library", "LaunchDaemons", label+".plist")
+	if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
+		t.Fatalf("%s does not lint: %v\n%s", label, err, out)
+	}
+	out, err := exec.Command("plutil", "-convert", "json", "-o", "-", path).Output()
+	if err != nil {
+		t.Fatalf("reading %s: %v", label, err)
+	}
+	var p map[string]any
+	if err := json.Unmarshal(out, &p); err != nil {
+		t.Fatalf("%s: %v\n%s", label, err, out)
+	}
+	return p
+}
+
+// plistPaths collects every absolute path a plist names, keys included: PathState's are.
+func plistPaths(v any, into *[]string) {
+	switch v := v.(type) {
+	case string:
+		if strings.HasPrefix(v, "/") {
+			*into = append(*into, v)
+		}
+	case []any:
+		for _, e := range v {
+			plistPaths(e, into)
+		}
+	case map[string]any:
+		for k, e := range v {
+			plistPaths(k, into)
+			plistPaths(e, into)
+		}
+	}
+}
+
+// Root runs only root-owned files. A daemon with no UserName runs as root, and a path it names
+// in the checkout — its program, a working directory, a machine file — is one the owner and
+// every process running as the owner can rewrite, which is root to anything that can write a
+// file there within one StartInterval. So each root daemon install.sh writes runs its copy
+// under LIBEXEC on the system PATH, reads the machine file's copy there, logs to its own log
+// and names nothing else.
+func TestInstallPointsRootDaemonsAtRootOwnedCopiesAlone(t *testing.T) {
+	in := install(t)
+	libexec := installVar(t, "LIBEXEC")
+	machine := libexec + "/config/machine-m5max-36gb.json"
+
+	for _, c := range []struct{ label, program, log string }{
+		{"com.localcode.link", libexec + "/scripts/node/link.sh", "/Library/Logs/localcode/link.log"},
+		{"com.localcode.gpucap", libexec + "/scripts/node/cap.sh", "/Library/Logs/localcode/gpucap.log"},
+	} {
+		p := in.plist(t, c.label)
+		if _, ok := p["UserName"]; ok {
+			t.Errorf("%s names a user; it is the root daemon this test is about", c.label)
+		}
+		if args, _ := p["ProgramArguments"].([]any); len(args) != 1 || args[0] != c.program {
+			t.Errorf("%s runs %v, want [%s]", c.label, p["ProgramArguments"], c.program)
+		}
+		if _, ok := p["WorkingDirectory"]; ok {
+			t.Errorf("%s sets a working directory, %v; its script finds its own", c.label, p["WorkingDirectory"])
+		}
+		env, _ := p["EnvironmentVariables"].(map[string]any)
+		if env["MACHINE"] != machine {
+			t.Errorf("%s reads MACHINE=%v, want %s", c.label, env["MACHINE"], machine)
+		}
+		if env["PATH"] != systemPATH {
+			t.Errorf("%s runs on PATH %v, want %s", c.label, env["PATH"], systemPATH)
+		}
+		if p["StandardOutPath"] != c.log || p["StandardErrorPath"] != c.log {
+			t.Errorf("%s logs to %v and %v, want %s", c.label, p["StandardOutPath"], p["StandardErrorPath"], c.log)
+		}
+		delete(env, "PATH")
+		var paths []string
+		plistPaths(p, &paths)
+		for _, path := range paths {
+			if filepath.Clean(path) != path || strings.Contains(path, "..") {
+				t.Errorf("%s names %s, which is not a clean path", c.label, path)
+			}
+			if path != c.log && !strings.HasPrefix(path, libexec+"/") {
+				t.Errorf("%s runs as root and names %s, outside %s", c.label, path, libexec)
+			}
+		}
+	}
+
+	// Every daemon install.sh writes is one of these or names a user who is not root.
+	for _, label := range strings.Fields(installVar(t, "LABELS")) {
+		p := in.plist(t, label)
+		if label == "com.localcode.link" || label == "com.localcode.gpucap" {
+			continue
+		}
+		if user, _ := p["UserName"].(string); user == "" || user == "root" {
+			t.Errorf("%s runs as root, and no test holds what it runs", label)
+		}
+	}
+
+	// LIBEXEC sits under directories only root can write, on the machine running this too: a
+	// /usr/local an Intel-era Homebrew took is the owner's, and install.sh refuses it.
+	for dir := filepath.Dir(libexec); ; dir = filepath.Dir(dir) {
+		if fi, err := os.Lstat(dir); err == nil {
+			st, _ := fi.Sys().(*syscall.Stat_t)
+			if fi.Mode()&os.ModeSymlink != 0 || st == nil || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+				t.Errorf("%s, above LIBEXEC, is not root's alone: %v", dir, fi.Mode())
+			}
+		}
+		if dir == "/" {
+			break
+		}
+	}
+}
+
+// The copies are what root runs, so they are exactly the files install.sh lists and the
+// machine file, byte for byte what the checkout holds, and nothing else.
+func TestInstallCopiesExactlyWhatRootRuns(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		args  []string
+		env   []string
+		lists []string
+		mach  string
+	}{
+		{"node", nil, nil, []string{"LINK_FILES", "CAP_FILES"}, "config/machine-m5max-36gb.json"},
+		{"laptop", []string{"--link-only"}, []string{"MACHINE=config/machine.json"}, []string{"LINK_FILES"}, "config/machine.json"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := runInstall(t, testRoot(t), c.args, c.env...)
+			if in.err != nil {
+				t.Fatalf("install.sh: %v\n%s", in.err, in.out)
+			}
+			want := []string{c.mach}
+			for _, list := range c.lists {
+				want = append(want, strings.Fields(installVar(t, list))...)
+			}
+			libexec := filepath.Join(in.root, installVar(t, "LIBEXEC"))
+			var got []string
+			err := filepath.WalkDir(libexec, func(path string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if d.Type()&fs.ModeSymlink != 0 {
+					t.Errorf("%s is a symlink", path)
+				}
+				if d.Type().IsRegular() {
+					rel, _ := filepath.Rel(libexec, path)
+					got = append(got, rel)
+					copied, _ := os.ReadFile(path)
+					src, _ := os.ReadFile(filepath.Join("..", rel))
+					if !bytes.Equal(copied, src) {
+						t.Errorf("%s is not the checkout's bytes", rel)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("LIBEXEC holds %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// The copies are only safe if they are whole: a root daemon that sourced or execed a script
+// install.sh did not copy would fail at boot — or, with a path into the checkout, run the
+// owner's file after all. So each daemon is run from what install.sh installed, on the
+// machine file the plist names, from a directory that is not the checkout.
+func TestRootDaemonsRunFromTheirInstalledCopiesAlone(t *testing.T) {
+	in := install(t)
+	// 32 GiB, no cap set, and Metal's derived 21,845 MiB: the cap raises to 32 GiB less the
+	// node machine file's reserve of 6.
+	path, sudoLog := stubPATH(t, "34359738368", "0")
+	stubs := strings.SplitN(path, string(os.PathListSeparator), 2)[0]
+	ifconfigLog := filepath.Join(stubs, "ifconfig.log")
+	for name, body := range map[string]string{
+		"ifconfig": "#!/bin/sh\n[ $# -gt 1 ] && echo \"$@\" >> \"" + ifconfigLog + "\"\nexit 0\n",
+		"swift":    "#!/bin/sh\ncat >/dev/null\necho 22906503168\n",
+	} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(label string) string {
+		t.Helper()
+		p := in.plist(t, label)
+		args, _ := p["ProgramArguments"].([]any)
+		program, _ := args[0].(string)
+		env, _ := p["EnvironmentVariables"].(map[string]any)
+		machine, _ := env["MACHINE"].(string)
+		cmd := exec.Command(filepath.Join(in.root, program))
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "PATH="+path, "MACHINE="+filepath.Join(in.root, machine))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s from its copy: %v\n%s", label, err, out)
+		}
+		return string(out)
+	}
+
+	run("com.localcode.link")
+	if log, _ := os.ReadFile(ifconfigLog); !strings.Contains(string(log), "anpi2 inet 10.99.0.2 netmask") {
+		t.Errorf("the link's copy did not set the node machine file's address: %q", log)
+	}
+	out := run("com.localcode.gpucap")
+	if log, _ := os.ReadFile(sudoLog); !strings.Contains(string(log), "iogpu.wired_limit_mb=26624") {
+		t.Errorf("the cap's copy did not raise to 32 GiB less the reserve: %q\n%s", log, out)
+	}
+	// Read through the copied gpulimit.sh: gpuraise.sh goes on to raise when that read fails,
+	// so the raise alone does not prove the copy was whole.
+	if !strings.Contains(out, "was 21845 MiB (metal)") {
+		t.Errorf("the cap's copy did not read the derived cap through its own gpulimit.sh:\n%s", out)
+	}
+}
+
+// The serving daemon runs as the serving user, from the checkout, and is gated on the switch.
+// launchd ORs the keys under KeepAlive, so SuccessfulExit left beside PathState would restart
+// a server that was stopped on purpose.
+func TestInstallGatesTheServerOnTheSwitchAlone(t *testing.T) {
+	in := install(t)
+	p := in.plist(t, "com.localcode.serve")
+	checkout, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	me, _ := user.Current()
+	if p["UserName"] != me.Username {
+		t.Errorf("the server runs as %v, want the serving user %s", p["UserName"], me.Username)
+	}
+	if args, _ := p["ProgramArguments"].([]any); len(args) == 0 || args[0] != checkout+"/scripts/node/serve.sh" {
+		t.Errorf("the daemon must run the switched wrapper, not the serving script: %v", p["ProgramArguments"])
+	}
+	keepAlive, _ := p["KeepAlive"].(map[string]any)
+	if _, ok := keepAlive["SuccessfulExit"]; ok {
+		t.Error("SuccessfulExit beside PathState: launchd ORs them, so a stopped server would be restarted")
+	}
+	env, _ := p["EnvironmentVariables"].(map[string]any)
+	home, _ := env["HOME"].(string)
+	state, ok := keepAlive["PathState"].(map[string]any)
+	if !ok {
+		t.Fatalf("KeepAlive is not gated on a path: %v", keepAlive)
+	}
+	if alive, ok := state[home+"/.local/state/localcode/serve.on"]; !ok || alive != true {
+		t.Errorf("KeepAlive watches %v, not the serving user's switch under %s", state, home)
+	}
+	if _, err := os.Stat(filepath.Join(in.root, home, ".local/state/localcode/serve.on")); err != nil {
+		t.Errorf("a first install made no switch: %v", err)
+	}
+}
+
+// An interpreter found through PATH is found through the caller's PATH, which under sudo is
+// the owner's: install.sh and each script root runs name bash by its path.
+func TestRootRunsBashByItsPath(t *testing.T) {
+	for _, f := range append(strings.Fields(installVar(t, "LINK_FILES")+" "+installVar(t, "CAP_FILES")), "scripts/node/install.sh") {
+		body, err := os.ReadFile(filepath.Join("..", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(filepath.Join("..", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode()&0o111 == 0 {
+			continue // sourced, so its first line is never read as an interpreter
+		}
+		if !strings.HasPrefix(string(body), "#!/bin/bash\n") {
+			t.Errorf("%s runs as root and does not start with #!/bin/bash", f)
+		}
+	}
+}

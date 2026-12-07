@@ -167,7 +167,9 @@ when a directory above the copies is a symlink, is not root's, or is group- or w
 runs on the system PATH rather than Homebrew's, and reads the machine file with `python3 -I`.
 A pull reaches root only when `install.sh` is run again; the link picks a new copy up at its
 next reconcile and the cap at the next boot. The server runs as the serving user, so it runs
-from the checkout, which that user may already write. `/Library/Logs/localcode` is root's
+from the checkout, which that user may already write. `LOCALCODE_TEST_ROOT` runs `install.sh`
+without root, writing everything under that directory and touching no launchd, and is refused
+under root; `scripts/install_test.go` checks the plists and copies that run writes. `/Library/Logs/localcode` is root's
 alone for the same reason, since root's daemons append to their logs there: `install.sh`
 removes any log that is not a plain file with one link and makes `serve.log` the one file the
 serving user owns.
