@@ -542,7 +542,11 @@ func TestRootDaemonsNameOnlyRootOwnedPaths(t *testing.T) {
 		}
 		rootDaemons++
 		args, _ := plist["ProgramArguments"].([]any)
-		if len(args) == 0 || !strings.HasPrefix(args[0].(string), libexec+"/") {
+		program := ""
+		if len(args) > 0 {
+			program, _ = args[0].(string)
+		}
+		if !strings.HasPrefix(program, libexec+"/") {
 			t.Errorf("%s runs %v as root, not a copy under %s", label, args, libexec)
 		}
 		var paths []string
