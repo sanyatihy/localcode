@@ -67,7 +67,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh and every script root runs start from /bin/bash and the system PATH, never the owner's
 - [x] The tests run install.sh itself into a test root and check the plists and copies it writes
 - [x] install.sh refuses a serving user whose uid is 0
-- [ ] A directory with an ACL granting write to anyone is refused like a writable one
+- [x] A directory with an ACL granting write to anyone is refused like a writable one
 - [ ] install.sh builds LIBEXEC afresh in a verified parent and swaps it in, never changing ownership across an existing tree
 - [ ] install.sh refuses a symlinked or non-root log directory and gives root's logs fresh root-owned files
 - [ ] install.sh reads the machine file and each copied script once, as the invoking user, and installs exactly the bytes it validated

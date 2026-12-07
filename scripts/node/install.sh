@@ -69,6 +69,26 @@ else
 fi
 # Root's ownership, given where it is not a test's to give.
 own() { [ -n "$R" ] || chown "$@"; }
+# root_alone refuses a directory anybody but root could change: a symlink or not a directory,
+# not root's, group- or world-writable by its mode, or with an ACL entry allowing anyone a
+# write, a delete or a chown. macOS stat shows no ACL; ls -le lists one entry a line.
+root_alone() { # dir
+  local uid mode
+  if [ -L "$1" ] || [ ! -d "$1" ]; then
+    echo "install: $1 is a symlink or not a directory, so root's files cannot depend on it" >&2
+    exit 2
+  fi
+  read -r uid mode <<<"$(stat -f '%u %Lp' "$1")"
+  if [ "$uid" != "$ROOT_UID" ] || (( 8#$mode & 8#022 )); then
+    echo "install: $1 is not root's alone (uid $uid, mode $mode), so root's files cannot depend on it" >&2
+    exit 2
+  fi
+  # shellcheck disable=SC2012 # ls is the only reader of ACL entries; the name is not parsed
+  if grep -Eq ' allow .*(write|append|delete|add_file|add_subdirectory|chown)' <<<"$(ls -led "$1" | sed 1d)"; then
+    echo "install: $1 has an ACL that lets someone besides root change it, so root's files cannot depend on it" >&2
+    exit 2
+  fi
+}
 # A command run as another user, which in a test is the caller already.
 as_user() { # user cmd...
   local user="$1"
@@ -174,11 +194,7 @@ while :; do
     exit 2
   fi
   if [ -e "$dir" ] && [ "$dir" != "$R$LIBEXEC" ]; then
-    read -r uid mode <<<"$(stat -f '%u %Lp' "$dir")"
-    if [ "$uid" != "$ROOT_UID" ] || (( 8#$mode & 8#022 )); then
-      echo "install: $dir is not root's alone (uid $uid, mode $mode), so root's copies cannot live under it" >&2
-      exit 2
-    fi
+    root_alone "$dir"
   fi
   [ "$dir" != / ] && [ "$dir" != "$R" ] || break
   dir=$(dirname "$dir")

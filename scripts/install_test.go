@@ -383,3 +383,33 @@ func TestInstallRefusesARootServingUser(t *testing.T) {
 	refused(t, nil, "is uid 0", nil, "SERVE_USER=root")
 	refused(t, nil, "no such user", nil, "SERVE_USER=nobody-localcode-test")
 }
+
+// A directory above root's copies that anybody but root can change is one that can swap
+// them, whether it is writable by its mode, by an ACL entry — which macOS stat does not show
+// — or a symlink to somewhere nobody checked.
+func TestInstallRefusesADirectoryAboveTheCopiesThatIsNotRootsAlone(t *testing.T) {
+	mkdir := func(dir string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused(t, func(root string) {
+		mkdir(filepath.Join(root, "usr", "local"))
+		if err := os.Chmod(filepath.Join(root, "usr"), 0o775); err != nil {
+			t.Fatal(err)
+		}
+	}, "is not root's alone", nil)
+	refused(t, func(root string) {
+		mkdir(filepath.Join(root, "usr", "local"))
+		if out, err := exec.Command("chmod", "+a", "everyone allow add_file", filepath.Join(root, "usr", "local")).CombinedOutput(); err != nil {
+			t.Fatalf("chmod +a: %v\n%s", err, out)
+		}
+	}, "has an ACL", nil)
+	refused(t, func(root string) {
+		mkdir(filepath.Join(root, "usr"))
+		mkdir(filepath.Join(root, "elsewhere"))
+		if err := os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(root, "usr", "local")); err != nil {
+			t.Fatal(err)
+		}
+	}, "is a symlink", nil)
+}
