@@ -86,9 +86,23 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh refuses a symlinked or non-root log directory and gives root's logs fresh root-owned files
 - [x] install.sh reads the machine file and each copied script once, as the invoking user, and installs exactly the bytes it validated
 - [x] A machine-file value root uses in arithmetic or as an argument is checked to be a bounded integer, an interface name or an IPv4 address first
+- [ ] link.sh, cap.sh, gpuraise.sh and gpulimit.sh export the system PATH before any lookup, and only a non-root test may prefix it
+- [ ] prepare.sh starts from /bin/bash and the system PATH, and looks Homebrew's binaries up as the serving user without running Homebrew's code as root
+- [ ] install.sh drops to the invoking user by a SUDO_UID that is numeric, non-zero and the SUDO_USER's own
+- [ ] Every python3 root runs is /usr/bin/python3 under env -i, with its values passed as arguments
+- [ ] The ACL check refuses a directory whose listing cannot be read
+- [ ] install.sh renders the plists in one pass, so a substituted value is never substituted again
+- [ ] install.sh --link-only refuses a machine whose cap daemon is installed
+- [ ] install.sh holds a lock while it stages and swaps, and recovers what an interrupted install left
+- [ ] Moving a serving-user-owned log directory aside reloads the serving daemon once, so the server writes to the new serve.log
+- [ ] A RESERVE_GB override is held to the same 0–1024 bound and returned in canonical decimal
+- [ ] BACKLOG holds installer tests on a macOS CI runner
 
 ## Log
 
 - 2026-12-07: review round 1 added the boxes after the first two: gaps in how install.sh
   trusts the invoking environment and the filesystem, tests that did not run install.sh, and a
   gate that could not pass on the owner's Mac.
+- 2026-12-07: review round 2 added the last eleven boxes: inherited PATH and environment
+  reaching root, sudo's identity, single-pass rendering, a link-only run over a full install,
+  concurrent and interrupted installs, the server's open log, and installer tests in CI.
