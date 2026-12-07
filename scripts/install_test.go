@@ -413,3 +413,41 @@ func TestInstallRefusesADirectoryAboveTheCopiesThatIsNotRootsAlone(t *testing.T)
 		}
 	}, "is a symlink", nil)
 }
+
+// What a LIBEXEC already holds is never trusted: a reinstall builds the tree afresh and
+// renames it into place, so a stray file or a symlink left there is gone, what a symlink
+// pointed at is untouched, and no half-built tree is left beside it.
+func TestInstallReplacesAnExistingLibexecRatherThanKeepingIt(t *testing.T) {
+	root := testRoot(t)
+	libexec := filepath.Join(root, installVar(t, "LIBEXEC"))
+	if err := os.MkdirAll(filepath.Join(libexec, "scripts", "node"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "owners-file")
+	if err := os.WriteFile(target, []byte("the owner's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(libexec, "scripts", "node", "link.sh")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(libexec, "stray.sh"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if in := runInstall(t, root, nil); in.err != nil {
+			t.Fatalf("install.sh: %v\n%s", in.err, in.out)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(libexec, "stray.sh")); !os.IsNotExist(err) {
+		t.Errorf("a file the install did not put there survived it: %v", err)
+	}
+	if fi, err := os.Lstat(filepath.Join(libexec, "scripts", "node", "link.sh")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("link.sh is not a plain file after the install: %v", err)
+	}
+	if body, _ := os.ReadFile(target); string(body) != "the owner's\n" {
+		t.Errorf("the install wrote through a symlink: %q", body)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(libexec), ".localcode.*")); len(left) > 0 {
+		t.Errorf("the install left %v beside LIBEXEC", left)
+	}
+}

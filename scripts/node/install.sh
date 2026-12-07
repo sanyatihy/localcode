@@ -89,6 +89,13 @@ root_alone() { # dir
     exit 2
   fi
 }
+# ensure_root_dir makes a directory and whatever is missing above it, each made as root under
+# a parent already checked, and refuses any of them that is not root's alone.
+ensure_root_dir() { # dir
+  if [ "$1" != / ] && [ "$1" != "$R" ]; then ensure_root_dir "$(dirname "$1")"; fi
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then mkdir -m 755 "$1"; fi
+  root_alone "$1"
+}
 # A command run as another user, which in a test is the caller already.
 as_user() { # user cmd...
   local user="$1"
@@ -181,43 +188,42 @@ if [ "$LINK_ONLY" = 0 ]; then
   own -h "$SERVE_USER" "$LOGS/serve.log"
 fi
 
-# Root's copies, before any plist names them. Every directory from / down to LIBEXEC has to
-# be root's and writable by nobody else, or a copy there is no safer than the checkout: an
-# Intel-era Homebrew that took /usr/local is refused rather than written into. The ancestors
-# are read before anything is made beneath them, and what is missing is made here as root;
-# LIBEXEC itself is this script's, so it is made root's rather than read.
-dir="$R$LIBEXEC"
-while :; do
-  # A link in the path is refused rather than followed: what it points into is not checked.
-  if [ -L "$dir" ]; then
-    echo "install: $dir is a symlink, so root's copies would land wherever it points" >&2
-    exit 2
-  fi
-  if [ -e "$dir" ] && [ "$dir" != "$R$LIBEXEC" ]; then
-    root_alone "$dir"
-  fi
-  [ "$dir" != / ] && [ "$dir" != "$R" ] || break
-  dir=$(dirname "$dir")
-done
+# Root's copies, before any plist names them. Every directory from / down to LIBEXEC's parent
+# has to be root's alone, or a copy there is no safer than the checkout: an Intel-era Homebrew
+# that took /usr/local is refused rather than written into. LIBEXEC itself is built afresh in
+# a directory only root can enter and renamed into place, so nothing an earlier run, or anyone
+# else, left in it is kept, and no ownership is changed across a tree this run did not make.
 umask 022
-mkdir -p "$R$LIBEXEC"
-own -R root:wheel "$R$LIBEXEC"
-chmod -R go-w "$R$LIBEXEC"
+ensure_root_dir "$(dirname "$R$LIBEXEC")"
+if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; then
+  echo "install: $R$LIBEXEC is a symlink or not a directory; remove it, then run this again" >&2
+  exit 2
+fi
+NEW_LIBEXEC=$(mktemp -d "$(dirname "$R$LIBEXEC")/.localcode.XXXXXX")
+trap 'rm -rf "$NEW_LIBEXEC"' EXIT
 root_files="$LINK_FILES"
 [ "$LINK_ONLY" = 1 ] || root_files="$root_files $CAP_FILES"
 for f in $root_files; do
-  mkdir -p "$R$LIBEXEC/$(dirname "$f")"
+  mkdir -p "$NEW_LIBEXEC/$(dirname "$f")"
   mode=644
   if [ -x "$f" ]; then mode=755; fi
-  # -S replaces by rename, so the link's next reconcile never reads a half-written script.
-  install -S -m "$mode" "$f" "$R$LIBEXEC/$f"
-  own root:wheel "$R$LIBEXEC/$f"
+  install -m "$mode" "$f" "$NEW_LIBEXEC/$f"
 done
 # Named by its basename only: a MACHINE outside config/ still lands where the plists look.
 ROOT_MACHINE="$LIBEXEC/config/$(basename "$MACHINE")"
-mkdir -p "$R$LIBEXEC/config"
-install -S -m 644 "$MACHINE" "$R$ROOT_MACHINE"
-own root:wheel "$R$ROOT_MACHINE"
+mkdir -p "$NEW_LIBEXEC/config"
+install -m 644 "$MACHINE" "$NEW_LIBEXEC/config/$(basename "$MACHINE")"
+own -R root:wheel "$NEW_LIBEXEC"
+chmod 755 "$NEW_LIBEXEC"
+# Two renames, not one: the link's reconcile in between finds no script and fails once.
+OLD_LIBEXEC=""
+if [ -e "$R$LIBEXEC" ]; then
+  OLD_LIBEXEC="$NEW_LIBEXEC.old"
+  mv "$R$LIBEXEC" "$OLD_LIBEXEC"
+fi
+mv "$NEW_LIBEXEC" "$R$LIBEXEC"
+trap - EXIT
+[ -z "$OLD_LIBEXEC" ] || rm -rf "$OLD_LIBEXEC"
 echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 
 # Whether the server is installed here for the first time, read before the plist is
