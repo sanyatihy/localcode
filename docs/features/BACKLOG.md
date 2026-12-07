@@ -17,7 +17,10 @@ trigger nobody watches is not an idea, it is a hedge.
   at 22.29, so the margin is 0.19 GB and the answer is not obvious. One 90-second screen with
   somebody driving the machine settles it. Promote when: anyone wants to run the fast config
   and use the Mac at the same time — which is the likeliest trigger in this file, since the
-  developer owns the machine.
+  developer owns the machine. Two operator reports (2026-08-20, 2026-09-07) describe lag in
+  this regime while WindowServer held 0.37–0.50 cores, which 0014's bounds (0.02, 0.90) never
+  fire on. Leaning: record WindowServer's rise over its own pre-load baseline on the next MTP
+  cell and calibrate a bound from it, leaving 0014's two bounds as they are.
 - **The host-RAM prompt cache, against the memory ceiling** — llama-server keeps prefixes it
   has evicted from a slot in host RAM and restores them, which is what makes reuse survive
   traffic beside a conversation (0018). The budget is `--cache-ram`, 8192 MiB by default, and
@@ -180,3 +183,22 @@ served context and not a smaller reserve; that was not tried. Promote when: real
   in a row should end the session with that reason named in the handoff, and a handoff that
   says "the file is too big for one reply" is what the next session needs. Promote when: the
   launcher's gate next changes, or a chain loses another half hour to this.
+- **A licence for the repository** — VISION names people reproducing these choices on
+  comparable Apple Silicon as an audience, but with no LICENSE they have no right to copy,
+  run or adapt any of it. Leaning: Apache-2.0, or MIT. Promote when: the owner picks one; it
+  is one file and a line in README.md.
+- **Reopen the quant ladder now that the GPU cap moved** — a45646b closed Q5_K_M, Q6_K and
+  others on the premise that no larger machine was coming. 0042 found the binding limit was
+  the two-thirds wired cap, which one command raises (24,576 MiB serves 49,152 attended), so
+  Q6_K, about 6 GB heavier than Q4_K_M, is likeliest to fit. Promote when: the owner decides a
+  permanent exclusion may reopen once the projection behind it is falsified.
+- **The unattended ceiling on build 10809** — 10809 refuses 65,536 at the derived Metal cap
+  (21.82–22.08 GB wired against 21.33) where 10450 served it, so `config/machine.json`'s
+  ceiling of 65,536 is falsified on the current build and 57,344 is untested. Leaning: walk
+  40,960 through 57,344 on 10809 and set the ceiling from what serves rather than raise the
+  cap. Promote when: the next unattended sweep, or the owner wants the raised cap walked too.
+- **Two audit ideas for project-kit** — first, find comments that restate docs by matching
+  comment text against `docs/**.md`, rather than budgeting a comment ratio that rewards
+  padding. Second, doc-bloat findings on Shipped docs ask for edits the frozen-doc rule
+  forbids; the audit should not flag frozen history. Promote when: project-kit next plans
+  its audit, after checking whether kit already does either.
