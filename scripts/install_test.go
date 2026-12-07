@@ -451,3 +451,64 @@ func TestInstallReplacesAnExistingLibexecRatherThanKeepingIt(t *testing.T) {
 		t.Errorf("the install left %v beside LIBEXEC", left)
 	}
 }
+
+// launchd opens each log by its path at every launch, as root for the link and the cap, so
+// the log directory is root's alone and root's logs are fresh files: a symlink or hard link
+// left there would have root's output appended to whatever it named.
+func TestInstallGivesRootsLogsFreshFilesInADirectoryOnlyRootCanChange(t *testing.T) {
+	root := testRoot(t)
+	logs := filepath.Join(root, "Library", "Logs", "localcode")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(root, "secret")
+	if err := os.WriteFile(secret, []byte("root's\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(logs, "link.log")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(secret, filepath.Join(logs, "serve.log")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "gpucap.log"), []byte("an old run\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.Stat(filepath.Join(logs, "gpucap.log"))
+
+	if in := runInstall(t, root, nil); in.err != nil {
+		t.Fatalf("install.sh: %v\n%s", in.err, in.out)
+	}
+	for _, log := range []string{"link.log", "gpucap.log", "serve.log"} {
+		fi, err := os.Lstat(filepath.Join(logs, log))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || !fi.Mode().IsRegular() || st.Nlink != 1 {
+			t.Errorf("%s is not a plain file with one link after the install: %v", log, err)
+		}
+	}
+	if now, _ := os.Stat(filepath.Join(logs, "gpucap.log")); os.SameFile(old, now) {
+		t.Error("gpucap.log is the file that was there before, not a fresh one")
+	}
+	if body, _ := os.ReadFile(secret); string(body) != "root's\n" {
+		t.Errorf("the install wrote through a link: %q", body)
+	}
+
+	refused(t, func(root string) {
+		if err := os.MkdirAll(filepath.Join(root, "Library", "Logs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(root, filepath.Join(root, "Library", "Logs", "localcode")); err != nil {
+			t.Fatal(err)
+		}
+	}, "is a symlink", nil)
+	refused(t, func(root string) {
+		if err := os.MkdirAll(filepath.Join(root, "Library", "Logs"), 0o775); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(root, "Library", "Logs"), 0o775); err != nil {
+			t.Fatal(err)
+		}
+	}, "is not root's alone", nil)
+}

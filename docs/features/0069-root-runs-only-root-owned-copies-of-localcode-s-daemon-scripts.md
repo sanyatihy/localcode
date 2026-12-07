@@ -69,7 +69,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh refuses a serving user whose uid is 0
 - [x] A directory with an ACL granting write to anyone is refused like a writable one
 - [x] install.sh builds LIBEXEC afresh in a verified parent and swaps it in, never changing ownership across an existing tree
-- [ ] install.sh refuses a symlinked or non-root log directory and gives root's logs fresh root-owned files
+- [x] install.sh refuses a symlinked or non-root log directory and gives root's logs fresh root-owned files
 - [ ] install.sh reads the machine file and each copied script once, as the invoking user, and installs exactly the bytes it validated
 - [ ] A machine-file value root uses in arithmetic or as an argument is checked to be a bounded integer, an interface name or an IPv4 address first
 

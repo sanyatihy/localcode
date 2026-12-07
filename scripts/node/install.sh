@@ -67,6 +67,8 @@ if [ -n "$R" ]; then
 else
   [ "$(id -u)" = "0" ] || { echo "install: writing /Library/LaunchDaemons needs root; run under sudo" >&2; exit 2; }
 fi
+# What this makes is readable by all and writable by its owner alone, whatever umask sudo kept.
+umask 022
 # Root's ownership, given where it is not a test's to give.
 own() { [ -n "$R" ] || chown "$@"; }
 # root_alone refuses a directory anybody but root could change: a symlink or not a directory,
@@ -162,30 +164,56 @@ for field in "checkout path=$PWD" "machine file=$MACHINE" "serving user=$SERVE_U
   esac
 done
 
-# The daemons write here as two different users, and the directory is root's alone: one the
-# serving user owned let that user leave a symlink or a hard link where link.log or gpucap.log
-# goes, and launchd would append root's output to whatever it named. The server's log is the
-# one file the serving user owns, made here because that user cannot create one in here.
+# The daemons write here as two different users, and launchd opens each log by its path at
+# every launch, as root for the link and the cap. So the directory and every one above it are
+# root's alone: one the serving user owned, or could rename, let that user put a symlink or a
+# hard link where link.log or gpucap.log goes, and root's output would be appended to whatever
+# it named. /Library/Logs is checked rather than assumed: where it is group-writable, as it
+# may be for admin, this refuses rather than writes there.
 LOGS="$R/Library/Logs/localcode"
-mkdir -p "$LOGS"
+ensure_root_dir "$(dirname "$LOGS")"
+if [ -L "$LOGS" ] || { [ -e "$LOGS" ] && [ ! -d "$LOGS" ]; }; then
+  echo "install: $LOGS is a symlink or not a directory; remove it, then run this again" >&2
+  exit 2
+fi
+# An earlier install gave the directory to the serving user. Its parent is root's alone, so
+# it is renamed aside whole, never walked, and a fresh one made in its place.
+if [ -d "$LOGS" ] && [ "$(stat -f %u "$LOGS")" != "$ROOT_UID" ]; then
+  aside="$LOGS.before-$(date +%Y%m%d%H%M%S)"
+  mv "$LOGS" "$aside"
+  echo "install: $LOGS was not root's; moved it to $aside" >&2
+fi
+[ -d "$LOGS" ] || mkdir -m 755 "$LOGS"
 own root:wheel "$LOGS"
 chmod 755 "$LOGS"
-# What the directory may hold from when it was the serving user's: a log that is not a plain
-# file with one link is removed rather than written through, or chowned through.
-for log in link.log gpucap.log serve.log; do
-  log="$LOGS/$log"
-  if [ -d "$log" ] && [ ! -L "$log" ]; then
-    echo "install: $log is a directory; remove it, then run this again" >&2
+chmod -N "$LOGS"
+root_alone "$LOGS"
+# Root's logs are fresh files every install: one kept could be the serving user's from when
+# the directory was theirs, held open by them, or a link to something else.
+root_logs="link.log"
+[ "$LINK_ONLY" = 1 ] || root_logs="$root_logs gpucap.log"
+for log in $root_logs serve.log; do
+  if [ -d "$LOGS/$log" ] && [ ! -L "$LOGS/$log" ]; then
+    echo "install: $LOGS/$log is a directory; remove it, then run this again" >&2
     exit 2
   fi
+done
+for log in $root_logs; do
+  rm -f "$LOGS/$log"
+  : > "$LOGS/$log"
+  own root:wheel "$LOGS/$log"
+done
+# The server's log is the one file the serving user owns here, made because that user cannot
+# create one. Kept across installs when it is a plain file with one link, because a server
+# left running writes to the one it opened.
+if [ "$LINK_ONLY" = 0 ]; then
+  log="$LOGS/serve.log"
   if [ -L "$log" ] || { [ -e "$log" ] && { [ ! -f "$log" ] || [ "$(stat -f %l "$log")" != 1 ]; }; }; then
     rm -f "$log"
     echo "install: removed $log, which was not a plain file with one link" >&2
   fi
-done
-if [ "$LINK_ONLY" = 0 ]; then
-  touch "$LOGS/serve.log"
-  own -h "$SERVE_USER" "$LOGS/serve.log"
+  [ -e "$log" ] || : > "$log"
+  own -h "$SERVE_USER" "$log"
 fi
 
 # Root's copies, before any plist names them. Every directory from / down to LIBEXEC's parent
@@ -193,7 +221,6 @@ fi
 # that took /usr/local is refused rather than written into. LIBEXEC itself is built afresh in
 # a directory only root can enter and renamed into place, so nothing an earlier run, or anyone
 # else, left in it is kept, and no ownership is changed across a tree this run did not make.
-umask 022
 ensure_root_dir "$(dirname "$R$LIBEXEC")"
 if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; then
   echo "install: $R$LIBEXEC is a symlink or not a directory; remove it, then run this again" >&2
