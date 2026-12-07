@@ -63,7 +63,7 @@ rule elsewhere is that root runs only root-owned files.
 
 - [x] The link and cap daemons run root-owned copies under /usr/local/libexec/localcode, and a root daemon's plist naming any path outside them but its log fails the tests
 - [x] Root's daemons log into a directory only root can write, with serve.log the one file the serving user owns
-- [ ] localcode's gate passes on this Mac: shellcheck 0.12's SC2337 lines are fed by here-strings, and `make` runs the toolchain go.mod names
+- [x] localcode's gate passes on this Mac: shellcheck 0.12's SC2337 lines are fed by here-strings, and `make` runs the toolchain go.mod names
 - [ ] install.sh and every script root runs start from /bin/bash and the system PATH, never the owner's
 - [ ] The tests run install.sh itself into a test root and check the plists and copies it writes
 - [ ] install.sh refuses a serving user whose uid is 0

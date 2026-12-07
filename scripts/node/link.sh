@@ -29,7 +29,7 @@ read -r iface addr <<<"$link"
 # twice a minute would fill the log with the normal state of an unplugged machine.
 ifconfig "$iface" >/dev/null 2>&1 || exit 0
 
-ifconfig "$iface" | grep -qF "inet $addr " && exit 0
+grep -qF "inet $addr " <<<"$(ifconfig "$iface")" && exit 0
 
 ifconfig "$iface" inet "$addr" netmask "$NETMASK"
 echo "link: $iface set to $addr" >&2

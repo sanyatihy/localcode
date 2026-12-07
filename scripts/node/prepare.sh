@@ -164,7 +164,7 @@ lever_sharing() {
   try systemsetup -setremoteappleevents off
   try cupsctl --no-share-printers
   # Deactivating a cache that was never activated is refused, and a fresh node has none.
-  if AssetCacheManagerUtil status 2>&1 | grep -q 'Activated: true'; then
+  if grep -q 'Activated: true' <<<"$(AssetCacheManagerUtil status 2>&1)"; then
     try AssetCacheManagerUtil deactivate
   fi
   try defaults write /Library/Preferences/SystemConfiguration/com.apple.nat NAT -dict Enabled -int 0
@@ -194,7 +194,7 @@ lever_software_update() {
   try launchctl disable system/com.apple.softwareupdated
   # The disable is reported as applied whether or not launchd took it; on the first node it
   # did not register, so the disabled list is read back rather than trusted.
-  launchctl print-disabled system 2>/dev/null | grep -q '"com.apple.softwareupdated" => disabled' ||
+  grep -q '"com.apple.softwareupdated" => disabled' <<<"$(launchctl print-disabled system 2>/dev/null)" ||
     needs_human "com.apple.softwareupdated is not in launchd's disabled list; automatic updates are off by preference only"
 }
 

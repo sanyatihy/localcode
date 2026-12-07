@@ -15,6 +15,11 @@ N        ?= 1
 THINKING ?=
 SAMPLING ?=
 
+# The toolchain go.mod names, read from there so the version has one home. GOTOOLCHAIN's
+# default lets a newer local Go win, and the pinned linter cannot read a newer standard
+# library: under Go 1.27.4 `make lint` failed on export data before linting anything.
+export GOTOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.mod)
+
 .PHONY: help build check fmt vet lint shell docs vuln test smoke verify serve stop install eval report
 
 ## help: list these targets

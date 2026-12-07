@@ -12,7 +12,7 @@ ENDPOINT="${ENDPOINT:-http://127.0.0.1:8081}"
 
 fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 
-curl -s -m 10 "$ENDPOINT/health" | grep -q '"ok"' || fail "no healthy server at $ENDPOINT"
+grep -q '"ok"' <<<"$(curl -s -m 10 "$ENDPOINT/health")" || fail "no healthy server at $ENDPOINT"
 echo "ok   health"
 
 chat=$(curl -s -m 300 "$ENDPOINT/v1/chat/completions" \
