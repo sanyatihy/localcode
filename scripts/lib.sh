@@ -97,17 +97,31 @@ wait_healthy() {
 # machine file MACHINE names. RESERVE_GB in the environment still wins, because the reserve is
 # a judgement about one machine's desk rather than a reading. Here rather than in each caller:
 # gpuraise.sh refuses a raise that goes under it and rungs.sh holds it back from the ladder,
-# and two answers to one number is how a node gets laddered on a laptop's desk. An integer —
-# both callers do shell arithmetic with it. -I because the cap daemon runs this as root, and a
-# bare -c imports from the working directory first.
+# and two answers to one number is how a node gets laddered on a laptop's desk.
+#
+# A whole number of GiB from 0 to 1024 and nothing else, checked twice: both callers do shell
+# arithmetic with it, the cap daemon as root, and bash arithmetic runs a command substitution
+# in an array subscript — a reserve of "PPID[$(cmd)]" would be cmd run as root. -I because a bare
+# -c imports from the working directory first.
 reserve_gb() {
-  if [ -n "${RESERVE_GB:-}" ]; then printf '%s' "$RESERVE_GB"; return 0; fi
-  python3 -I -c '
+  local r
+  if [ -n "${RESERVE_GB:-}" ]; then
+    r="$RESERVE_GB"
+  else
+    r=$(python3 -I -c '
 import json, sys
 try:
-    print(json.load(open(sys.argv[1]))["reserve_gb"])
+    r = json.load(open(sys.argv[1]))["reserve_gb"]
 except (OSError, ValueError, KeyError) as e:
-    sys.exit(f"{sys.argv[1]}: no reserve_gb to read ({e})")' "${MACHINE:-config/machine.json}"
+    sys.exit(f"{sys.argv[1]}: no reserve_gb to read ({e})")
+if type(r) is not int or not 0 <= r <= 1024:
+    sys.exit(f"{sys.argv[1]}: reserve_gb is {r!r}, not a whole number of GiB from 0 to 1024")
+print(r)' "${MACHINE:-config/machine.json}") || return 1
+  fi
+  case "$r" in
+    ''|*[!0-9]*) echo "reserve_gb: $r is not a whole number of GiB" >&2; return 1 ;;
+  esac
+  printf '%s' "$r"
 }
 
 # served_ctx asks the endpoint what it is serving, and prints `null` for a backend that does

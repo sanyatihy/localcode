@@ -15,13 +15,22 @@ NETMASK="${NETMASK:-255.255.255.0}"
 
 # Assigned first, then split: a here-string from a failed substitution still reads as one
 # empty line, which would take an unset interface to ifconfig instead of stopping here.
+#
+# Both go to ifconfig as root, so the interface has to be an interface's name and the address
+# an IPv4 address, not an option or a second word.
 link=$(MACHINE_FILE="$MACHINE" python3 -I -c '
-import json, os, sys
+import ipaddress, json, os, re, sys
 path = os.environ["MACHINE_FILE"]
 try:
     m = json.load(open(path))
-    print(m["link_interface"], m["link_address"])
-except (OSError, ValueError, KeyError) as e:
+    iface, addr = m["link_interface"], m["link_address"]
+    if not isinstance(iface, str) or not re.fullmatch(r"[a-z][a-z0-9]{0,14}", iface):
+        raise ValueError(f"link_interface {iface!r} is not an interface name")
+    if not isinstance(addr, str):
+        raise ValueError(f"link_address {addr!r} is not an address")
+    ipaddress.IPv4Address(addr)
+    print(iface, addr)
+except (OSError, ValueError, KeyError, TypeError) as e:
     sys.exit(f"{path}: no link to read ({e})")')
 read -r iface addr <<<"$link"
 

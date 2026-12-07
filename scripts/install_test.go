@@ -544,5 +544,76 @@ func TestInstallReadsTheMachineFileAsTheCallerAndInstallsWhatItChecked(t *testin
 	if err := os.WriteFile(nolink, []byte(`{"reserve_gb": 6}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, nil, "no link to read", []string{"--link-only"}, "MACHINE="+nolink)
+	refused(t, nil, "refused ('link_interface')", []string{"--link-only"}, "MACHINE="+nolink)
+}
+
+// A machine-file value root does arithmetic with, or hands to ifconfig, is checked first: bash
+// arithmetic runs a command substitution in an array subscript, so a reserve_gb of
+// "PPID[$(cmd)]" would be cmd run as root, and an interface of "-a" an option. install.sh refuses
+// such a file, and link.sh and cap.sh refuse one that reached them another way.
+func TestRootRefusesAMachineFileValueThatIsNotWhatItClaims(t *testing.T) {
+	dir := testRoot(t)
+	marker := filepath.Join(dir, "ran")
+	// PPID because it is set: under set -u an unset name stops bash before the subscript runs.
+	inject := `PPID[$(touch ` + marker + `)]`
+	machine := func(name, iface, addr, reserve string) string {
+		path := filepath.Join(dir, name+".json")
+		body := `{"link_interface": ` + iface + `, "link_address": ` + addr + `, "reserve_gb": ` + reserve + `}`
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	quoted, _ := json.Marshal(inject)
+	bad := []struct{ name, iface, addr, reserve, want string }{
+		{"reserve-injected", `"anpi2"`, `"10.99.0.2"`, string(quoted), "reserve_gb"},
+		{"reserve-bool", `"anpi2"`, `"10.99.0.2"`, `true`, "reserve_gb"},
+		{"reserve-huge", `"anpi2"`, `"10.99.0.2"`, `100000`, "reserve_gb"},
+		{"iface-option", `"-a"`, `"10.99.0.2"`, `6`, "link_interface"},
+		{"iface-two-words", `"anpi2 down"`, `"10.99.0.2"`, `6`, "link_interface"},
+		{"addr-two-words", `"anpi2"`, `"10.99.0.2 netmask"`, `6`, "10.99.0.2 netmask"},
+		{"addr-number", `"anpi2"`, `167772161`, `6`, "link_address"},
+	}
+	for _, c := range bad {
+		refused(t, nil, c.want, nil, "MACHINE="+machine(c.name, c.iface, c.addr, c.reserve))
+	}
+
+	// The installed copies, handed a file that bypassed install.sh.
+	in := install(t)
+	path, sudoLog := stubPATH(t, "34359738368", "0")
+	stubs := strings.SplitN(path, string(os.PathListSeparator), 2)[0]
+	ifconfigLog := filepath.Join(stubs, "ifconfig.log")
+	if err := os.WriteFile(filepath.Join(stubs, "ifconfig"),
+		[]byte("#!/bin/sh\n[ $# -gt 1 ] && echo \"$@\" >> \""+ifconfigLog+"\"\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	libexec := filepath.Join(in.root, installVar(t, "LIBEXEC"))
+	run := func(script string, env ...string) error {
+		cmd := exec.Command(filepath.Join(libexec, script))
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(append(os.Environ(), "PATH="+path), env...)
+		return cmd.Run()
+	}
+	for _, env := range [][]string{
+		{"MACHINE=" + machine("cap-injected", `"anpi2"`, `"10.99.0.2"`, string(quoted))},
+		{"MACHINE=" + machine("cap-env", `"anpi2"`, `"10.99.0.2"`, `6`), "RESERVE_GB=" + inject},
+	} {
+		if err := run("scripts/node/cap.sh", env...); err == nil {
+			t.Errorf("cap.sh ran with %v", env)
+		}
+	}
+	for _, name := range []string{"iface-option", "iface-two-words", "addr-two-words"} {
+		if err := run("scripts/node/link.sh", "MACHINE="+filepath.Join(dir, name+".json")); err == nil {
+			t.Errorf("link.sh ran on %s", name)
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a reserve_gb ran a command")
+	}
+	if log, err := os.ReadFile(sudoLog); err == nil {
+		t.Errorf("cap.sh set a cap from a value it should have refused: %s", log)
+	}
+	if log, err := os.ReadFile(ifconfigLog); err == nil {
+		t.Errorf("link.sh configured an interface from a value it should have refused: %s", log)
+	}
 }

@@ -195,17 +195,29 @@ ROOT_MACHINE="$LIBEXEC/config/$MACHINE_NAME"
 mkdir -p "$NEW_LIBEXEC/config"
 as_user "$INVOKER" cat -- "$MACHINE" > "$NEW_LIBEXEC/config/$MACHINE_NAME"
 chmod 644 "$NEW_LIBEXEC/config/$MACHINE_NAME"
-# The link is read from the bytes just copied, which are the ones installed, to say what was
-# installed and to fail now rather than in a log nobody is watching. -I because a bare -c
-# puts the working directory, the checkout, first on root's import path.
-link=$(python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" <<'PY'
-import json, sys
-copy, name = sys.argv[1], sys.argv[2]
+# The bytes just copied, which are the ones installed, are checked for what root does with
+# them, to fail now rather than in a log nobody is watching: link.sh hands the interface and
+# address to ifconfig, and cap.sh does arithmetic with reserve_gb, which the cap needs. Both
+# scripts check again, since this is not the only way a file reaches them. -I because the
+# working directory, the checkout, would otherwise come first on root's import path.
+link=$(python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" "$LINK_ONLY" <<'PY'
+import ipaddress, json, re, sys
+copy, name, link_only = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 try:
     m = json.load(open(copy))
-    print(m["link_interface"], m["link_address"])
-except (OSError, ValueError, KeyError) as e:
-    sys.exit(f"install: {name}: no link to read ({e})")
+    iface, addr = m["link_interface"], m["link_address"]
+    if not isinstance(iface, str) or not re.fullmatch(r"[a-z][a-z0-9]{0,14}", iface):
+        raise ValueError(f"link_interface {iface!r} is not an interface name")
+    if not isinstance(addr, str):
+        raise ValueError(f"link_address {addr!r} is not an address")
+    ipaddress.IPv4Address(addr)
+    if not link_only or "reserve_gb" in m:
+        r = m["reserve_gb"]
+        if type(r) is not int or not 0 <= r <= 1024:
+            raise ValueError(f"reserve_gb {r!r} is not a whole number of GiB from 0 to 1024")
+    print(iface, addr)
+except (OSError, ValueError, KeyError, TypeError) as e:
+    sys.exit(f"install: {name}: refused ({e})")
 PY
 )
 read -r LINK_IF LINK_ADDR <<<"$link"

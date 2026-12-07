@@ -38,26 +38,40 @@ rule elsewhere is that root runs only root-owned files.
   `cd "$(dirname "$0")/../.."` and `./scripts/gpuraise.sh` resolve inside the copy and the
   scripts are unchanged. Rejected: a flattened directory with rewritten paths, a second
   layout for one daemon pair. The lists `LINK_FILES` and `CAP_FILES` in `install.sh` are the
-  one home; `scripts/scripts_test.go` reads them and runs each daemon from a copy of exactly
-  those, so a missing file fails a test rather than a boot.
+  one home, so a missing file fails a test rather than a boot.
 - **One machine file, named by both plists.** `com.localcode.gpucap` now names `MACHINE` as
   `com.localcode.link` does, pointing at the copy. On the node the default is the same file
   `cap.sh` read before, so the cap does not change; it stops being a second default.
-- **A fixed LIBEXEC whose ancestors are checked.** `LIBEXEC` is a literal, not an environment
-  override. `install.sh` refuses a symlink in the path, or an ancestor that is not root's or
-  is group- or world-writable, such as a `/usr/local` an Intel-era Homebrew took. Rejected:
-  `/Library/PrivilegedHelperTools`, which is the `SMJobBless` convention, not a script tree.
-- **Install-time root runs only the system's tools.** `install.sh` runs on
-  `/usr/bin:/bin:/usr/sbin:/sbin` rather than evaluating `brew shellenv`, which ran the owner's
-  `brew` as root and put the owner's `python3` first. Nothing it runs is Homebrew's. The machine
-  file is read with `python3 -I`, since a bare `-c` imports from the checkout it runs in.
-- **The log directory is root's alone.** It was the serving user's, so that user could leave a
-  symlink or hard link where root's logs go. It is now root:wheel 755; a log that is not a
-  plain file with one link is removed, and `serve.log` is pre-made for the serving user.
-  Rejected: separate root and user log directories, which move every log path the docs name.
-- **What the test enforces.** A plist with no `UserName` may name no absolute path outside
-  `LIBEXEC` but its log, and each existing directory above `LIBEXEC` must be root's and not
-  group- or world-writable on the machine running the test.
+- **A fixed LIBEXEC, built afresh under checked parents.** `LIBEXEC` is a literal, not an
+  environment override. Every directory above it must be root's, unwritable by others by mode
+  or ACL, and not a symlink, which refuses a `/usr/local` an Intel-era Homebrew took. The tree
+  is built in a `mktemp` directory and renamed into place, so nothing in an old tree is
+  trusted or chowned. Rejected: auditing the old tree in place, which trusts what it walks;
+  and `/Library/PrivilegedHelperTools`, the `SMJobBless` convention rather than a script tree.
+- **Root runs only the system's tools.** sudo here keeps the owner's PATH, so `install.sh`
+  and each root script name `/bin/bash`, `install.sh` sets the system PATH first instead of
+  evaluating `brew shellenv`, and both root plists pin `PATH`. Python runs with `-I`, since a
+  bare `-c` imports from the working directory.
+- **Root reads the owner's files as the owner, once.** Scripts, templates and the machine file
+  are read with `sudo -u "$SUDO_USER"` into root's private staging tree, and those bytes are
+  validated and installed. Rejected: validating the source and then copying it, which reads a
+  path the owner can swap between the two.
+- **Values are checked where root uses them.** `reserve_gb` must be an integer from 0 to 1024,
+  the interface a bare interface name and the address IPv4, in `install.sh` and again in the
+  scripts, because bash arithmetic runs a substitution in an array subscript.
+- **The log directory is root's alone, and so is its parent.** launchd reopens each log by path
+  at every launch, so `/Library/Logs` is checked like LIBEXEC's parents and refused if
+  group-writable. A directory an earlier install gave the serving user is renamed aside whole,
+  root's logs are fresh files every install, and `serve.log` is the serving user's. Rejected:
+  refusing that old directory, which would refuse every node installed before this; and
+  separate log directories, which move every log path the docs name.
+- **The tests run `install.sh` itself.** `LOCALCODE_TEST_ROOT` writes everything under a
+  directory, expects the caller's uid where root's is checked, skips launchd and is refused
+  under root. Rejected: tests that render and copy on their own, which stayed green with
+  `install.sh`'s logic reverted. What it cannot show is the privilege drop, which needs root.
+- **The gate runs `go.mod`'s toolchain.** `make` exports `GOTOOLCHAIN` from `go.mod`, which
+  works in CI, under `kit` and without mise. Rejected: a `mise.toml`, a second home for the
+  version that only an activated shell reads.
 
 ## Tasks
 
@@ -71,7 +85,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh builds LIBEXEC afresh in a verified parent and swaps it in, never changing ownership across an existing tree
 - [x] install.sh refuses a symlinked or non-root log directory and gives root's logs fresh root-owned files
 - [x] install.sh reads the machine file and each copied script once, as the invoking user, and installs exactly the bytes it validated
-- [ ] A machine-file value root uses in arithmetic or as an argument is checked to be a bounded integer, an interface name or an IPv4 address first
+- [x] A machine-file value root uses in arithmetic or as an argument is checked to be a bounded integer, an interface name or an IPv4 address first
 
 ## Log
 

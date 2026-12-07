@@ -18,6 +18,13 @@ export MACHINE
 # shellcheck source=scripts/lib.sh
 . scripts/lib.sh
 
-total_mb=$(( $(sysctl -n hw.memsize) / 1048576 ))
-want=$(( total_mb - $(reserve_gb) * 1024 ))
+# Both read into variables and checked before any arithmetic: a failure inside $(( )) is not
+# an exit, and bash arithmetic runs what an array subscript in its operand substitutes.
+memsize=$(sysctl -n hw.memsize)
+reserve=$(reserve_gb)
+for n in "$memsize" "$reserve"; do
+  case "$n" in ''|*[!0-9]*) echo "cap: $n is not a whole number; the cap is left alone" >&2; exit 2 ;; esac
+done
+total_mb=$(( memsize / 1048576 ))
+want=$(( total_mb - reserve * 1024 ))
 exec ./scripts/gpuraise.sh "$want"
