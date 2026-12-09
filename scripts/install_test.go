@@ -721,3 +721,13 @@ func TestRootsPythonIgnoresAnInheritedDeveloperDir(t *testing.T) {
 		t.Errorf("the cap did not read its reserve under an inherited DEVELOPER_DIR: %q", log)
 	}
 }
+
+// The ACL is read with ls, and a listing that fails is a refusal, not a directory with no ACL.
+func TestInstallRefusesADirectoryWhoseACLCannotBeRead(t *testing.T) {
+	stubs := t.TempDir()
+	stub := "#!/bin/sh\ncase \"$*\" in *-led*/usr/local) exit 1 ;; esac\nexec /bin/ls \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(stubs, "ls"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, nil, "could not be read", nil, "LOCALCODE_TEST_PATH="+stubs)
+}

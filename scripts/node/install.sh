@@ -24,6 +24,8 @@
 # python3, or `brew shellenv` itself, would be the owner's code run as root. /bin/bash in the
 # first line for the same reason.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
+# Only a test, never as root, may put its stubs first.
+if [ "$EUID" != 0 ] && [ -n "${LOCALCODE_TEST_PATH:-}" ]; then PATH="$LOCALCODE_TEST_PATH:$PATH"; fi
 export PATH
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -75,7 +77,7 @@ own() { [ -n "$R" ] || chown "$@"; }
 # not root's, group- or world-writable by its mode, or with an ACL entry allowing anyone a
 # write, a delete or a chown. macOS stat shows no ACL; ls -le lists one entry a line.
 root_alone() { # dir
-  local uid mode
+  local uid mode listing
   if [ -L "$1" ] || [ ! -d "$1" ]; then
     echo "install: $1 is a symlink or not a directory, so root's files cannot depend on it" >&2
     exit 2
@@ -85,8 +87,14 @@ root_alone() { # dir
     echo "install: $1 is not root's alone (uid $uid, mode $mode), so root's files cannot depend on it" >&2
     exit 2
   fi
+  # Read on its own, so a listing that fails refuses the directory rather than reading as one
+  # with no ACL.
   # shellcheck disable=SC2012 # ls is the only reader of ACL entries; the name is not parsed
-  if grep -Eq ' allow .*(write|append|delete|add_file|add_subdirectory|chown)' <<<"$(ls -led "$1" | sed 1d)"; then
+  if ! listing=$(ls -led "$1"); then
+    echo "install: the ACL of $1 could not be read, so root's files cannot depend on it" >&2
+    exit 2
+  fi
+  if grep -Eq ' allow .*(write|append|delete|add_file|add_subdirectory|chown)' <<<"$(sed 1d <<<"$listing")"; then
     echo "install: $1 has an ACL that lets someone besides root change it, so root's files cannot depend on it" >&2
     exit 2
   fi
