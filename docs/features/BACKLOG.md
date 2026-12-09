@@ -202,3 +202,13 @@ served context and not a smaller reserve; that was not tried. Promote when: real
   padding. Second, doc-bloat findings on Shipped docs ask for edits the frozen-doc rule
   forbids; the audit should not flag frozen history. Promote when: project-kit next plans
   its audit, after checking whether kit already does either.
+- **gpuraise.sh raises when it cannot read the cap** — when `./scripts/gpulimit.sh` fails
+  (missing, or not executable), the here-string leaves the current cap empty, the lowering
+  check errors out of its `[`, and the raise goes ahead unchecked against the derived floor;
+  found while testing the root daemons' copies. Leaning: treat an empty reading as `unread`
+  and refuse. Promote when: the cap is next touched, or a copy is ever installed incomplete.
+- **Installer tests on a macOS CI runner** — both CI jobs run Linux, so `scripts/install_test.go`,
+  which runs the real `scripts/node/install.sh` into a test root and needs `plutil`, `dscl` and
+  macOS `stat`, is skipped in every pull request's checks and runs only on a Mac. A macOS job
+  running `make check` would hold the installer to its tests where review happens. Promote when:
+  CI minutes allow a macOS runner, or the foundation's pipeline offers one.

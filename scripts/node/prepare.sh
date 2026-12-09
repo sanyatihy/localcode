@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Prepare a dedicated serving node: apply every OS lever 0056 lists, then read what macOS
 # still keeps when nothing is running and check it against the node's record.
 #
@@ -11,16 +11,16 @@
 # login window, and that is how it is reachable when the Thunderbolt bridge is not.
 #
 #   sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/prepare.sh
+
+# The system's own directories, before anything is looked up: this runs as root, and sudo here
+# keeps the owner's PATH. Homebrew's binaries are found as the serving user, below.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 MACHINE="${MACHINE:-config/machine-m5max-36gb.json}"
 SERVER_BIN="${SERVER_BIN:-llama-server}"
-
-# Homebrew is not on the PATH sudo builds, and bootstrap's `brew shellenv` reached only its
-# own subprocess — so a session that has just bootstrapped finds no llama-server here.
-# Read from the prefix rather than from the caller's profile, which sudo does not source.
-[ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
 # Every lever below turns off something a person at this machine would want, and several of
 # them are not undone by a reboot. A node is the only machine they belong on.
@@ -45,6 +45,14 @@ needs_human() { NEEDS_HUMAN="${NEEDS_HUMAN}  - ${1}
 # A per-user preference belongs to the serving user even when root applies it: at the login
 # window there is nobody else, and root's own domain is read by nothing that matters here.
 as_user() { sudo -u "$SERVE_USER" "$@"; }
+
+# Where a Homebrew command is, found as the serving user on Homebrew's prefixes. Only a path
+# comes back: `brew shellenv`, or anything else under a prefix the owner writes, never runs as
+# root. What root does with the path is name it to the firewall.
+user_which() { # command
+  sudo -u "$SERVE_USER" /usr/bin/env -i HOME="$SERVE_HOME" \
+    PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin /bin/sh -c 'command -v "$1"' sh "$1"
+}
 
 # One refused lever must not hide the rest, so the failure is named and the walk continues.
 try() { "$@" >/dev/null 2>&1 || needs_human "refused: $*"; }
@@ -76,8 +84,8 @@ bootout_now() {
 precondition_bootstrapped() {
   local missing=""
   xcode-select -p >/dev/null 2>&1 || missing="$missing the Command Line Tools (xcode-select -p),"
-  command -v brew >/dev/null 2>&1 || [ -x /opt/homebrew/bin/brew ] || missing="$missing Homebrew,"
-  command -v "$SERVER_BIN" >/dev/null 2>&1 || missing="$missing $SERVER_BIN,"
+  user_which brew >/dev/null 2>&1 || missing="$missing Homebrew,"
+  user_which "$SERVER_BIN" >/dev/null 2>&1 || missing="$missing $SERVER_BIN,"
   [ -d .git ] || missing="$missing this checkout,"
   [ -z "$missing" ] || {
     echo "prepare: run scripts/node/bootstrap.sh first — this node is missing${missing%,}" >&2
@@ -164,7 +172,7 @@ lever_sharing() {
   try systemsetup -setremoteappleevents off
   try cupsctl --no-share-printers
   # Deactivating a cache that was never activated is refused, and a fresh node has none.
-  if AssetCacheManagerUtil status 2>&1 | grep -q 'Activated: true'; then
+  if grep -q 'Activated: true' <<<"$(AssetCacheManagerUtil status 2>&1)"; then
     try AssetCacheManagerUtil deactivate
   fi
   try defaults write /Library/Preferences/SystemConfiguration/com.apple.nat NAT -dict Enabled -int 0
@@ -194,7 +202,7 @@ lever_software_update() {
   try launchctl disable system/com.apple.softwareupdated
   # The disable is reported as applied whether or not launchd took it; on the first node it
   # did not register, so the disabled list is read back rather than trusted.
-  launchctl print-disabled system 2>/dev/null | grep -q '"com.apple.softwareupdated" => disabled' ||
+  grep -q '"com.apple.softwareupdated" => disabled' <<<"$(launchctl print-disabled system 2>/dev/null)" ||
     needs_human "com.apple.softwareupdated is not in launchd's disabled list; automatic updates are off by preference only"
 }
 
@@ -287,8 +295,8 @@ lever_firewall() {
     [ -n "$existing" ] || continue
     try "$fw" --remove "$existing"
   done < <(printf '%s\n' "$apps")
-  server=$(command -v "$SERVER_BIN" || true)
-  [ -n "$server" ] || needs_human "$SERVER_BIN is not on PATH, so the firewall has no server binary to admit"
+  server=$(user_which "$SERVER_BIN" || true)
+  [ -n "$server" ] || needs_human "$SERVER_BIN is not on the serving user's Homebrew PATH, so the firewall has no server binary to admit"
   # macOS launches SSH through sshd-keygen-wrapper, so a list holding /usr/sbin/sshd alone
   # can refuse the next connection to a node whose only way in is SSH.
   for app in /usr/sbin/sshd /usr/libexec/sshd-keygen-wrapper "$server"; do
@@ -304,11 +312,12 @@ lever_firewall() {
 idle_reading() {
   local reading
   reading=$(./scripts/memprobe.sh)
-  READING="$reading" MACHINE_FILE="$MACHINE" python3 -c '
-import json, os, sys
+  # Root's python: the system's, under env -i so nothing inherited redirects Apple's shim.
+  /usr/bin/env -i /usr/bin/python3 -I -c '
+import json, sys
 
-r = json.loads(os.environ["READING"])
-path = os.environ["MACHINE_FILE"]
+r = json.loads(sys.argv[1])
+path = sys.argv[2]
 m = json.load(open(path))
 anon, wired = r["anonymous_gb"], r["wired_gb"]
 record_a, record_w = m.get("idle_anonymous_gb"), m.get("idle_wired_gb")
@@ -320,7 +329,7 @@ print(f"idle: anonymous {anon} GB against a recorded {record_a}, wired {wired} G
 sys.stdout.flush()
 if anon > record_a or wired > record_w:
     sys.exit("idle: this node reads above its own record, so it is not prepared")
-'
+' "$reading" "$MACHINE"
 }
 
 precondition_bootstrapped

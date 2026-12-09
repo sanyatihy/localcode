@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The GPU wired cap, reapplied at every boot as root. scripts/node/install.sh writes the
-     checkout path over __CHECKOUT__ and bootstraps this; it is not the file launchd reads.
+     directory of root's copies over __LIBEXEC__ and the machine file's copy there over
+     __MACHINE__, and bootstraps this; it is not the file launchd reads. Root runs only
+     root-owned files, so nothing here names the checkout.
      No ordering against com.localcode.serve is expressible here: launchd has none. The
      serving daemon's KeepAlive is what makes that survivable — a server that starts under
      the derived cap and fails to allocate is restarted once this has run. -->
@@ -11,10 +13,17 @@
   <string>com.localcode.gpucap</string>
   <key>ProgramArguments</key>
   <array>
-    <string>__CHECKOUT__/scripts/node/cap.sh</string>
+    <string>__LIBEXEC__/scripts/node/cap.sh</string>
   </array>
-  <key>WorkingDirectory</key>
-  <string>__CHECKOUT__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MACHINE</key>
+    <string>__MACHINE__</string>
+    <!-- The system's own directories and nothing else: every command this runs as root is
+         looked up here, and a directory the owner can write would be the owner's code. -->
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>StandardOutPath</key>

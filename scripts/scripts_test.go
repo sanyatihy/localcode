@@ -17,9 +17,11 @@ import (
 
 // stubPATH writes a `sysctl` reporting totalBytes of memory and a GPU cap of capMB, and a
 // `sudo` that records its arguments instead of running them. Both are shelled out to by
-// name, so a directory first on PATH is the whole seam. It returns the PATH to run with and
-// the file `sudo` would have written to, which stays absent when it was never called.
-func stubPATH(t *testing.T, totalBytes, capMB string) (path, sudoLog string) {
+// name, and the scripts root runs reset PATH to the system's, so the seam is a directory
+// LOCALCODE_TEST_PATH puts first, which those scripts honour only when not run as root. It
+// returns that directory and the file `sudo` would have written to, which stays absent when
+// it was never called.
+func stubPATH(t *testing.T, totalBytes, capMB string) (stubs, sudoLog string) {
 	t.Helper()
 	dir := t.TempDir()
 	sudoLog = filepath.Join(dir, "sudo.log")
@@ -33,7 +35,7 @@ func stubPATH(t *testing.T, totalBytes, capMB string) (path, sudoLog string) {
 		"*iogpu.wired_limit_mb*) echo "+capMB+" ;;\n"+
 		"*) exit 1 ;;\nesac\n")
 	write("sudo", "#!/bin/sh\necho \"$@\" >> \""+sudoLog+"\"\n")
-	return dir + string(os.PathListSeparator) + os.Getenv("PATH"), sudoLog
+	return dir, sudoLog
 }
 
 // gpuraise runs the script with those stubs and returns its exit code and its output.
@@ -48,7 +50,7 @@ func gpuraise(t *testing.T, totalBytes, capMB string, args ...string) (int, stri
 	}
 	path, sudoLog := stubPATH(t, totalBytes, capMB)
 	cmd := exec.Command(script, args...)
-	cmd.Env = append(os.Environ(), "PATH="+path)
+	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+path)
 	out, err := cmd.CombinedOutput()
 	if err != nil && cmd.ProcessState == nil {
 		t.Fatalf("running %s: %v", script, err)
@@ -383,75 +385,6 @@ func TestLadderFillsEverySlotAtOnceAndOneFailureFailsTheRung(t *testing.T) {
 	}
 	if ok != 1 || failed != 1 {
 		t.Errorf("slot outcomes %v do not say which slot filled and which did not", row.SlotOutcomes)
-	}
-}
-
-// renderNodePlist substitutes the placeholders scripts/node/install.sh substitutes, so what
-// a test reads is what that script would install rather than the template. The values are a
-// test's own: install.sh refuses anything sed or XML would read as syntax, so a plain path
-// and a plain name are the whole range it passes through.
-func renderNodePlist(t *testing.T, label, home string) string {
-	t.Helper()
-	body, err := os.ReadFile(filepath.Join("node", label+".plist"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rendered := strings.NewReplacer(
-		"__CHECKOUT__", "/opt/localcode",
-		"__MACHINE__", "config/machine-m5max-36gb.json",
-		"__USER__", "server",
-		"__HOME__", home,
-		"__PATH__", "/opt/homebrew/bin:/usr/bin:/bin",
-	).Replace(string(body))
-	path := filepath.Join(t.TempDir(), label+".plist")
-	if err := os.WriteFile(path, []byte(rendered), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// A plist launchd cannot parse is a node that does not serve, and the file is written by a
-// sed at install time: nothing between the template and /Library/LaunchDaemons reads XML.
-// The serving daemon's KeepAlive is read as well, because launchd ORs the keys under it —
-// SuccessfulExit left beside PathState would restart a server that was stopped on purpose.
-func TestTheNodesPlistsRenderValidAndTheServerIsGatedOnTheSwitchAlone(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("plutil is macOS's, and so are the daemons these describe")
-	}
-	home := "/Users/server"
-	for _, label := range []string{"com.localcode.link", "com.localcode.gpucap", "com.localcode.serve"} {
-		path := renderNodePlist(t, label, home)
-		if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
-			t.Errorf("%s does not lint: %v\n%s", label, err, out)
-		}
-	}
-
-	out, err := exec.Command("plutil", "-convert", "json", "-o", "-",
-		renderNodePlist(t, "com.localcode.serve", home)).Output()
-	if err != nil {
-		t.Fatalf("reading the serving plist: %v", err)
-	}
-	var plist struct {
-		ProgramArguments []string `json:"ProgramArguments"`
-		KeepAlive        map[string]any
-	}
-	if err := json.Unmarshal(out, &plist); err != nil {
-		t.Fatalf("serving plist: %v\n%s", err, out)
-	}
-	if len(plist.ProgramArguments) == 0 ||
-		!strings.HasSuffix(plist.ProgramArguments[0], "/scripts/node/serve.sh") {
-		t.Errorf("the daemon must run the switched wrapper, not the serving script: %v",
-			plist.ProgramArguments)
-	}
-	if _, ok := plist.KeepAlive["SuccessfulExit"]; ok {
-		t.Error("SuccessfulExit beside PathState: launchd ORs them, so a stopped server would be restarted")
-	}
-	state, ok := plist.KeepAlive["PathState"].(map[string]any)
-	if !ok {
-		t.Fatalf("KeepAlive is not gated on a path: %v", plist.KeepAlive)
-	}
-	if alive, ok := state[home+"/.local/state/localcode/serve.on"]; !ok || alive != true {
-		t.Errorf("KeepAlive watches %v, not the serving user's switch", state)
 	}
 }
 

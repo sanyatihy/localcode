@@ -157,6 +157,40 @@ cap as root, since the sysctl needs root and no raise survives a reboot, and
 with `HOST=0.0.0.0`. `scripts/node/install.sh` substitutes the
 checkout, the serving user and the machine file's link into the plists and bootstraps them,
 refusing unless `LOCALCODE_NODE=1` and refusing a value `sed` or XML would read as syntax.
+**Root runs only root-owned files.** The link and the cap run as root, so they run copies
+`install.sh` puts in `/usr/local/libexec/localcode`, root:wheel, in the repository's layout:
+`link.sh`, `cap.sh` with the `lib.sh`, `gpuraise.sh` and `gpulimit.sh` it sources and execs,
+and the machine file, which both plists name by its copy. Neither plist names the checkout or
+a working directory, and both pin `PATH` to `/usr/bin:/bin:/usr/sbin:/sbin`, since anything
+running as the owner could rewrite a file there and be run as root within one 30-second
+reconcile. Stock sudoers here sets no `secure_path`, so sudo keeps the owner's PATH: every
+script root runs, `install.sh` and `prepare.sh` among them, names `/bin/bash` and sets the
+system PATH as its first statement; a test may put stubs first through `LOCALCODE_TEST_PATH`,
+which none honours as root. `prepare.sh` finds Homebrew's binaries with `command -v` run as
+the serving user, so no Homebrew code runs as root. Root's python is `/usr/bin/env -i
+/usr/bin/python3 -I` with its values as arguments, because Apple's python3 is a shim that
+`DEVELOPER_DIR` redirects. `install.sh` reads each file it copies, the machine file and the
+plist templates once, as the uid in `SUDO_UID` (a number, not 0, and `SUDO_USER`'s own), into
+a directory only root can enter, checks those bytes, renders the plists in one pass so no
+substituted value is substituted again, and renames the tree into place under a lock beside
+it; a tree an interrupted install left is removed and rebuilt. Every directory above the
+copies and the logs must be root's, writable by nobody else by mode or ACL, with a readable
+ACL, and not a symlink, or `install.sh` refuses; a group-writable `/Library/Logs` is refused
+too, since launchd reopens each log by path at every launch. The serving user must not be
+uid 0, and `--link-only` refuses a machine with `com.localcode.gpucap` installed, whose files
+it would drop. A reserve that is not a whole number from 0 to 1024 GiB, an interface that is
+not an interface name, or an address that is not IPv4 is refused by `install.sh` and again by
+`cap.sh`, `reserve_gb` and `link.sh`, because bash arithmetic runs a command substitution
+inside an array subscript; `reserve_gb` returns plain decimal. A pull reaches root only when
+`install.sh` is run again; the link picks a new copy up at its next reconcile and the cap at
+the next boot. The server runs as the serving user, from the checkout, which that user may
+already write. `/Library/Logs/localcode` is root's: `link.log` and `gpucap.log` are fresh files
+every install, `serve.log` is the one file the serving user owns, and a directory anybody else
+could change is renamed aside, after which the serving daemon is reloaded once so a running
+server writes to the new log. `LOCALCODE_TEST_ROOT` runs `install.sh` without root, writing
+everything under that directory and touching no launchd, and is refused under root;
+`scripts/install_test.go` checks what that run writes. CI runs Linux, so those tests run
+only on a Mac.
 `stop.sh` stops the server whenever the daemon is loaded, since a daemon between restart
 attempts has no process to find.
 
@@ -291,7 +325,11 @@ tokeniser instead of guessing. Claude Code points at this server with
 `golangci-lint`, `shellcheck`, a documentation link check, `govulncheck` and
 `go test -race`. It needs no server or model weights. Cold runs download pinned Go
 tools and may download the toolchain; vulnerability checking uses the advisory
-database, so this is not a fully offline setup gate.
+database, so this is not a fully offline setup gate. **`make` runs the toolchain `go.mod`'s
+`toolchain` line names, exported as `GOTOOLCHAIN`**, because Go's default lets a newer local
+Go win and the pinned `golangci-lint` cannot read Go 1.27's standard library. A
+`golangci-lint` cache shared across worktrees can report issues against a deleted worktree's
+paths that its `nolint` comments no longer suppress; `golangci-lint cache clean` clears it.
 
 **It covers the repo and not just the Go**, which is half of it by line count. A shell bug
 here does not crash — it produces a wrong measurement, and two of the [gotchas](#gotchas)
