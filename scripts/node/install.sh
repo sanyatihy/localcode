@@ -138,6 +138,14 @@ as_uid() { # uid cmd...
   if [ -n "$R" ]; then "$@"; else sudo -u "#$uid" -- "$@"; fi
 }
 
+# A machine running the full install keeps it: --link-only builds LIBEXEC with the link's files
+# alone, which would delete the cap's script and machine file from under its daemon.
+if [ "$LINK_ONLY" = 1 ] && [ -e "$R/Library/LaunchDaemons/com.localcode.gpucap.plist" ]; then
+  echo "install: com.localcode.gpucap is installed here, so this machine takes the full install;" >&2
+  echo "         run this without --link-only, with LOCALCODE_NODE=1" >&2
+  exit 2
+fi
+
 # What the caller named, read before the defaults below replace it: blanking these first is
 # how SERVE_USER and SERVE_PATH were ignored whatever the command line said.
 ASKED_USER="${SERVE_USER:-}"

@@ -760,3 +760,18 @@ func TestInstallRendersAValueThatLooksLikeAPlaceholderAsItself(t *testing.T) {
 		}
 	}
 }
+
+// --link-only builds LIBEXEC with the link's files alone, so over a full install it would
+// delete the cap's script from under its daemon; it refuses instead and leaves the copies.
+func TestInstallLinkOnlyRefusesAMachineWithTheCapInstalled(t *testing.T) {
+	in := install(t)
+	again := runInstall(t, in.root, []string{"--link-only"}, "MACHINE=config/machine.json")
+	if again.err == nil || !strings.Contains(again.out, "com.localcode.gpucap is installed here") {
+		t.Fatalf("--link-only over a full install: %v\n%s", again.err, again.out)
+	}
+	for _, f := range strings.Fields(installVar(t, "CAP_FILES")) {
+		if _, err := os.Stat(filepath.Join(in.root, installVar(t, "LIBEXEC"), f)); err != nil {
+			t.Errorf("the cap's %s is gone after a refused --link-only: %v", f, err)
+		}
+	}
+}
