@@ -95,7 +95,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh --link-only refuses a machine whose cap daemon is installed
 - [x] install.sh holds a lock while it stages and swaps, and recovers what an interrupted install left
 - [x] Moving a serving-user-owned log directory aside reloads the serving daemon once, so the server writes to the new serve.log
-- [ ] A RESERVE_GB override is held to the same 0–1024 bound and returned in canonical decimal
+- [x] A RESERVE_GB override is held to the same 0–1024 bound and returned in canonical decimal
 - [ ] BACKLOG holds installer tests on a macOS CI runner
 
 ## Log

@@ -857,3 +857,29 @@ func TestInstallReloadsTheServerOnceWhenItsLogMoves(t *testing.T) {
 		t.Errorf("--link-only, which installs no server, reloaded one: %v\n%s", in.err, in.out)
 	}
 }
+
+// A RESERVE_GB override goes into the cap's arithmetic as root like the machine file's value,
+// so it is held to the same whole number from 0 to 1024 and comes back in plain decimal: no
+// leading zero for bash to read as octal, and nothing it would evaluate.
+func TestReserveOverrideIsABoundedPlainDecimal(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	reserve := func(value string) (string, error) {
+		cmd := exec.Command("bash", "-c", "set -euo pipefail; . ./lib.sh; reserve_gb")
+		cmd.Env = append(os.Environ(), "RESERVE_GB="+value)
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	for value, want := range map[string]string{"6": "6", "0006": "6", "0010": "10", "0": "0", "000": "0", "1024": "1024"} {
+		if got, err := reserve(value); err != nil || got != want {
+			t.Errorf("RESERVE_GB=%s gave %q (%v), want %s", value, got, err, want)
+		}
+	}
+	for _, value := range []string{"1025", "99999999999999999999", "6a", "-1", " 6", "6.5", "PPID[$(touch " + marker + ")]"} {
+		if got, err := reserve(value); err == nil {
+			t.Errorf("RESERVE_GB=%q was taken as %q", value, got)
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a RESERVE_GB ran a command")
+	}
+}

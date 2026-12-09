@@ -122,6 +122,14 @@ print(r)' "${MACHINE:-config/machine.json}") || return 1
   case "$r" in
     ''|*[!0-9]*) echo "reserve_gb: $r is not a whole number of GiB" >&2; return 1 ;;
   esac
+  # Leading zeros come off as text rather than by arithmetic, so nothing is evaluated before
+  # the bound is: 0010 is 10 GiB, not octal, and 20 digits never reach a 64-bit overflow.
+  r="${r#"${r%%[!0]*}"}"
+  [ -n "$r" ] || r=0
+  if [ "${#r}" -gt 4 ] || [ "$r" -gt 1024 ]; then
+    echo "reserve_gb: $r GiB is more than the 1024 a reserve can be" >&2
+    return 1
+  fi
   printf '%s' "$r"
 }
 
