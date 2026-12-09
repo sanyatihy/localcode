@@ -817,3 +817,43 @@ func TestInstallHoldsALockAndRecoversAnInterruptedSwap(t *testing.T) {
 		}
 	}
 }
+
+// A log directory anybody but root could change is renamed aside whole. A running server
+// still writes to the serve.log it opened there, so a full install reloads the serving daemon
+// once; a test root touches no launchd and says it would. Nothing else reloads it.
+func TestInstallReloadsTheServerOnceWhenItsLogMoves(t *testing.T) {
+	writable := func(root string) {
+		logs := filepath.Join(root, "Library", "Logs", "localcode")
+		if err := os.MkdirAll(logs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(logs, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(logs, "serve.log"), []byte("the old server's\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const reload = "reloading com.localcode.serve"
+	root := testRoot(t)
+	writable(root)
+	in := runInstall(t, root, nil)
+	if in.err != nil {
+		t.Fatalf("install.sh: %v\n%s", in.err, in.out)
+	}
+	if strings.Count(in.out, reload) != 1 {
+		t.Errorf("the serving daemon was not reloaded exactly once after its log moved:\n%s", in.out)
+	}
+	moved, _ := filepath.Glob(filepath.Join(root, "Library", "Logs", "localcode.before-*", "serve.log"))
+	if len(moved) != 1 {
+		t.Errorf("the old log directory was not moved aside whole: %v", moved)
+	}
+	if again := runInstall(t, root, nil); again.err != nil || strings.Contains(again.out, reload) {
+		t.Errorf("a second install, with the log in place, reloaded the server: %v\n%s", again.err, again.out)
+	}
+	laptop := testRoot(t)
+	writable(laptop)
+	if in := runInstall(t, laptop, []string{"--link-only"}, "MACHINE=config/machine.json"); in.err != nil || strings.Contains(in.out, reload) {
+		t.Errorf("--link-only, which installs no server, reloaded one: %v\n%s", in.err, in.out)
+	}
+}

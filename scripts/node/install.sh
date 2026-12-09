@@ -73,29 +73,31 @@ fi
 umask 022
 # Root's ownership, given where it is not a test's to give.
 own() { [ -n "$R" ] || chown "$@"; }
-# root_alone refuses a directory anybody but root could change: a symlink or not a directory,
+# root_fault names why a directory is one anybody but root could change, and root_alone
+# refuses it: a symlink or not a directory,
 # not root's, group- or world-writable by its mode, or with an ACL entry allowing anyone a
 # write, a delete or a chown. macOS stat shows no ACL; ls -le lists one entry a line.
-root_alone() { # dir
+root_fault() { # dir
   local uid mode listing
-  if [ -L "$1" ] || [ ! -d "$1" ]; then
-    echo "install: $1 is a symlink or not a directory, so root's files cannot depend on it" >&2
-    exit 2
-  fi
+  if [ -L "$1" ] || [ ! -d "$1" ]; then echo "is a symlink or not a directory"; return 1; fi
   read -r uid mode <<<"$(stat -f '%u %Lp' "$1")"
   if [ "$uid" != "$ROOT_UID" ] || (( 8#$mode & 8#022 )); then
-    echo "install: $1 is not root's alone (uid $uid, mode $mode), so root's files cannot depend on it" >&2
-    exit 2
+    echo "is not root's alone (uid $uid, mode $mode)"
+    return 1
   fi
   # Read on its own, so a listing that fails refuses the directory rather than reading as one
   # with no ACL.
   # shellcheck disable=SC2012 # ls is the only reader of ACL entries; the name is not parsed
-  if ! listing=$(ls -led "$1"); then
-    echo "install: the ACL of $1 could not be read, so root's files cannot depend on it" >&2
-    exit 2
-  fi
+  if ! listing=$(ls -led "$1"); then echo "has an ACL that could not be read"; return 1; fi
   if grep -Eq ' allow .*(write|append|delete|add_file|add_subdirectory|chown)' <<<"$(sed 1d <<<"$listing")"; then
-    echo "install: $1 has an ACL that lets someone besides root change it, so root's files cannot depend on it" >&2
+    echo "has an ACL that lets someone besides root change it"
+    return 1
+  fi
+}
+root_alone() { # dir
+  local fault
+  if ! fault=$(root_fault "$1"); then
+    echo "install: $1 $fault, so root's files cannot depend on it" >&2
     exit 2
   fi
 }
@@ -325,17 +327,19 @@ echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 # hard link where link.log or gpucap.log goes, and root's output would be appended to whatever
 # it named. /Library/Logs is checked rather than assumed: where it is group-writable, as it
 # may be for admin, this refuses rather than writes there.
-# An earlier install gave the directory to the serving user. Its parent is root's alone, so
-# it is renamed aside whole, never walked, and a fresh one made in its place.
-if [ -d "$LOGS" ] && [ "$(stat -f %u "$LOGS")" != "$ROOT_UID" ]; then
+# An earlier install gave the directory to the serving user, and one anybody else could change
+# is no better. Its parent is root's alone, so it is renamed aside whole, never walked, and a
+# fresh one made in its place. A running server still writes to the serve.log it opened in
+# the old one, so the serving daemon is reloaded once below.
+SERVE_RELOAD=0
+if [ -d "$LOGS" ] && ! fault=$(root_fault "$LOGS"); then
   aside="$LOGS.before-$(date +%Y%m%d%H%M%S)"
   mv "$LOGS" "$aside"
-  echo "install: $LOGS was not root's; moved it to $aside" >&2
+  echo "install: $LOGS $fault; moved it to $aside" >&2
+  [ "$LINK_ONLY" = 1 ] || SERVE_RELOAD=1
 fi
 [ -d "$LOGS" ] || mkdir -m 755 "$LOGS"
 own root:wheel "$LOGS"
-chmod 755 "$LOGS"
-chmod -N "$LOGS"
 root_alone "$LOGS"
 # Root's logs are fresh files every install: one kept could be the serving user's from when
 # the directory was theirs, held open by them, or a link to something else.
@@ -405,12 +409,20 @@ for label in $LABELS; do
   render "$PLIST_STAGE/$label.template" "$tmp"
   # Rendered and compared before anything is written: rewriting an identical plist and
   # bootstrapping it again would restart the server on every run of this script, which is a
-  # loaded model dropped for nothing.
+  # loaded model dropped for nothing. The one exception is a server whose log moved: it is
+  # reloaded once, which leaves its switch, and so whether it serves, as it was.
+  reload=0
+  [ "$label" != com.localcode.serve ] || reload="$SERVE_RELOAD"
+  # A daemon that is not loaded has no server holding the old log open.
+  if [ "$reload" = 1 ] && [ -z "$R" ] && ! launchctl print "system/$label" >/dev/null 2>&1; then
+    reload=0
+  fi
   if [ -n "$R" ]; then
     mv "$tmp" "$dst"
+    [ "$reload" = 0 ] || echo "install: reloading $label so the server writes to the new serve.log (a test root: launchd untouched)" >&2
     continue
   fi
-  if [ -f "$dst" ] && cmp -s "$tmp" "$dst"; then
+  if [ -f "$dst" ] && cmp -s "$tmp" "$dst" && [ "$reload" = 0 ]; then
     rm -f "$tmp"
     if launchctl print "system/$label" >/dev/null 2>&1; then
       echo "install: $label unchanged and loaded" >&2
@@ -420,6 +432,7 @@ for label in $LABELS; do
     fi
     continue
   fi
+  [ "$reload" = 0 ] || echo "install: reloading $label so the server writes to the new serve.log" >&2
   mv "$tmp" "$dst"
   chown root:wheel "$dst"
   chmod 644 "$dst"
