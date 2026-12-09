@@ -88,7 +88,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] A machine-file value root uses in arithmetic or as an argument is checked to be a bounded integer, an interface name or an IPv4 address first
 - [x] link.sh, cap.sh, gpuraise.sh and gpulimit.sh export the system PATH before any lookup, and only a non-root test may prefix it
 - [x] prepare.sh starts from /bin/bash and the system PATH, and looks Homebrew's binaries up as the serving user without running Homebrew's code as root
-- [ ] install.sh drops to the invoking user by a SUDO_UID that is numeric, non-zero and the SUDO_USER's own
+- [x] install.sh drops to the invoking user by a SUDO_UID that is numeric, non-zero and the SUDO_USER's own
 - [ ] Every python3 root runs is /usr/bin/python3 under env -i, with its values passed as arguments
 - [ ] The ACL check refuses a directory whose listing cannot be read
 - [ ] install.sh renders the plists in one pass, so a substituted value is never substituted again

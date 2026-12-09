@@ -98,11 +98,12 @@ ensure_root_dir() { # dir
   if [ ! -e "$1" ] && [ ! -L "$1" ]; then mkdir -m 755 "$1"; fi
   root_alone "$1"
 }
-# A command run as another user, which in a test is the caller already.
-as_user() { # user cmd...
-  local user="$1"
+# A command run as another user, named by uid so no name lookup stands between this and the
+# account; in a test the caller is that user already.
+as_uid() { # uid cmd...
+  local uid="$1"
   shift
-  if [ -n "$R" ]; then "$@"; else sudo -u "$user" -- "$@"; fi
+  if [ -n "$R" ]; then "$@"; else sudo -u "#$uid" -- "$@"; fi
 }
 
 # What the caller named, read before the defaults below replace it: blanking these first is
@@ -134,15 +135,29 @@ fi
 # Who ran sudo, as whom every file this copies out of the checkout is read: root reading it
 # would follow a symlink the owner swapped in to a file only root may read, and publish it in
 # a copy or a plist anyone can read. Read once, as the owner, into a directory only root can
-# enter, and then only those bytes are checked and installed.
+# enter, and then only those bytes are checked and installed. The caller is sudo's own record,
+# checked rather than trusted: SUDO_UID a number, not root's, and the uid of SUDO_USER. A test
+# may give both, and is held to the same checks and to being that caller.
+INVOKER_UID="${SUDO_UID:-}"
+INVOKER_NAME="${SUDO_USER:-}"
 if [ -n "$R" ]; then
-  INVOKER=$(id -un)
-else
-  INVOKER="${SUDO_USER:-}"
-  if [ -z "$INVOKER" ] || [ "$(id -u "$INVOKER" 2>/dev/null)" = 0 ] || ! id -u "$INVOKER" >/dev/null 2>&1; then
-    echo "install: run this with sudo from the account that owns the checkout, not as root" >&2
-    exit 2
-  fi
+  INVOKER_UID="${INVOKER_UID:-$(id -u)}"
+  INVOKER_NAME="${INVOKER_NAME:-$(id -un)}"
+fi
+case "$INVOKER_UID" in
+  ''|*[!0-9]*) echo "install: SUDO_UID is '$INVOKER_UID'; run this with sudo from the account that owns the checkout" >&2; exit 2 ;;
+esac
+if [ "$INVOKER_UID" = 0 ]; then
+  echo "install: run this with sudo from the account that owns the checkout, not as root" >&2
+  exit 2
+fi
+if [ -z "$INVOKER_NAME" ] || [ "$(id -u "$INVOKER_NAME" 2>/dev/null)" != "$INVOKER_UID" ]; then
+  echo "install: SUDO_USER '$INVOKER_NAME' is not uid $INVOKER_UID, so who ran sudo is unclear" >&2
+  exit 2
+fi
+if [ -n "$R" ] && [ "$INVOKER_UID" != "$(id -u)" ]; then
+  echo "install: a test root reads as its caller, uid $(id -u), not $INVOKER_UID" >&2
+  exit 2
 fi
 
 # The link is the machine file's, not this script's: scripts/node/link.sh reads it at every
@@ -197,12 +212,12 @@ for f in $root_files; do
   mkdir -p "$NEW_LIBEXEC/$(dirname "$f")"
   mode=644
   if [ -x "$f" ]; then mode=755; fi
-  as_user "$INVOKER" cat -- "$f" > "$NEW_LIBEXEC/$f"
+  as_uid "$INVOKER_UID" cat -- "$f" > "$NEW_LIBEXEC/$f"
   chmod "$mode" "$NEW_LIBEXEC/$f"
 done
 ROOT_MACHINE="$LIBEXEC/config/$MACHINE_NAME"
 mkdir -p "$NEW_LIBEXEC/config"
-as_user "$INVOKER" cat -- "$MACHINE" > "$NEW_LIBEXEC/config/$MACHINE_NAME"
+as_uid "$INVOKER_UID" cat -- "$MACHINE" > "$NEW_LIBEXEC/config/$MACHINE_NAME"
 chmod 644 "$NEW_LIBEXEC/config/$MACHINE_NAME"
 # The bytes just copied, which are the ones installed, are checked for what root does with
 # them, to fail now rather than in a log nobody is watching: link.sh hands the interface and
@@ -309,8 +324,8 @@ fi
 # Created as the serving user rather than as root, even though this runs under sudo: what it
 # buys is a stop that needs no password, and a root-owned file is one only root can remove.
 if [ "$FIRST_SERVE_INSTALL" = 1 ]; then
-  as_user "$SERVE_USER" mkdir -p "$(dirname "$R$SERVE_SWITCH")"
-  as_user "$SERVE_USER" touch "$R$SERVE_SWITCH"
+  as_uid "$serve_uid" mkdir -p "$(dirname "$R$SERVE_SWITCH")"
+  as_uid "$serve_uid" touch "$R$SERVE_SWITCH"
   echo "install: the serving switch is $SERVE_SWITCH; removing it stops the server" >&2
 fi
 
@@ -324,7 +339,7 @@ for label in $LABELS; do
   src="scripts/node/$label.plist"
   dst="$R/Library/LaunchDaemons/$label.plist"
   tmp=$(mktemp /tmp/localcode-plist.XXXXXX)
-  as_user "$INVOKER" cat -- "$src" |
+  as_uid "$INVOKER_UID" cat -- "$src" |
     sed -e "s|__CHECKOUT__|$PWD|g" -e "s|__LIBEXEC__|$LIBEXEC|g" -e "s|__MACHINE__|$ROOT_MACHINE|g" \
         -e "s|__USER__|$SERVE_USER|g" -e "s|__HOME__|$SERVE_HOME|g" -e "s|__PATH__|$SERVE_PATH|g" > "$tmp"
   # Rendered and compared before anything is written: rewriting an identical plist and

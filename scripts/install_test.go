@@ -675,3 +675,19 @@ func TestInstallRefusesOverTheLogsBeforeCopyingAnything(t *testing.T) {
 		t.Errorf("a refused install left %v", copies)
 	}
 }
+
+// Root reads the owner's files as the uid sudo recorded, so that record is checked first: a
+// number, not root's, and the uid of the name sudo recorded beside it.
+func TestInstallChecksWhoRanSudo(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused(t, nil, "SUDO_UID is", nil, "SUDO_UID=5o1", "SUDO_USER="+me.Username)
+	refused(t, nil, "not as root", nil, "SUDO_UID=0", "SUDO_USER=root")
+	refused(t, nil, "is not uid", nil, "SUDO_UID="+me.Uid, "SUDO_USER=root")
+	refused(t, nil, "is not uid", nil, "SUDO_UID=0"+me.Uid, "SUDO_USER="+me.Username)
+	if in := runInstall(t, testRoot(t), nil, "SUDO_UID="+me.Uid, "SUDO_USER="+me.Username); in.err != nil {
+		t.Errorf("install.sh refused its own caller: %v\n%s", in.err, in.out)
+	}
+}
