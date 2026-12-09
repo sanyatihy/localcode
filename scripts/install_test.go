@@ -775,3 +775,45 @@ func TestInstallLinkOnlyRefusesAMachineWithTheCapInstalled(t *testing.T) {
 		}
 	}
 }
+
+// One install at a time: a second finds the first's lock and refuses, leaving it in place.
+// What an install killed mid-swap leaves — LIBEXEC renamed aside and the new tree never
+// renamed in — is removed, LIBEXEC rebuilt whole, and the lock released.
+func TestInstallHoldsALockAndRecoversAnInterruptedSwap(t *testing.T) {
+	parent := func(root string) string { return filepath.Dir(filepath.Join(root, installVar(t, "LIBEXEC"))) }
+	mkdir := func(dir string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused(t, func(root string) { mkdir(filepath.Join(parent(root), ".localcode.lock")) }, "held by another install", nil)
+	held := testRoot(t)
+	mkdir(filepath.Join(parent(held), ".localcode.lock"))
+	runInstall(t, held, nil)
+	if _, err := os.Stat(filepath.Join(parent(held), ".localcode.lock")); err != nil {
+		t.Errorf("a refused install removed the lock it did not hold: %v", err)
+	}
+
+	root := testRoot(t)
+	old := filepath.Join(parent(root), ".localcode.abc123.old")
+	staged := filepath.Join(parent(root), ".localcode.def456")
+	mkdir(filepath.Join(old, "scripts", "node"))
+	mkdir(filepath.Join(staged, "scripts"))
+	in := runInstall(t, root, nil)
+	if in.err != nil {
+		t.Fatalf("install.sh after an interrupted swap: %v\n%s", in.err, in.out)
+	}
+	if !strings.Contains(in.out, "an install was interrupted") {
+		t.Errorf("the recovery was not named:\n%s", in.out)
+	}
+	for _, left := range []string{old, staged, filepath.Join(parent(root), ".localcode.lock")} {
+		if _, err := os.Lstat(left); !os.IsNotExist(err) {
+			t.Errorf("%s is still there after the install: %v", left, err)
+		}
+	}
+	for _, f := range strings.Fields(installVar(t, "LINK_FILES") + " " + installVar(t, "CAP_FILES")) {
+		if _, err := os.Stat(filepath.Join(root, installVar(t, "LIBEXEC"), f)); err != nil {
+			t.Errorf("LIBEXEC was not rebuilt whole: %v", err)
+		}
+	}
+}

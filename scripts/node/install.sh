@@ -109,9 +109,11 @@ ensure_root_dir() { # dir
 # What a run that stops early leaves behind is removed: a half-built LIBEXEC, staged plists.
 NEW_LIBEXEC=""
 PLIST_STAGE=""
+LOCK=""
 cleanup() {
   [ -z "$NEW_LIBEXEC" ] || rm -rf "$NEW_LIBEXEC"
   [ -z "$PLIST_STAGE" ] || rm -rf "$PLIST_STAGE"
+  [ -z "$LOCK" ] || rmdir "$LOCK"
 }
 trap cleanup EXIT
 # render writes a plist from its template in one pass over the placeholders, so a value
@@ -240,6 +242,25 @@ fi
 # a directory only root can enter and renamed into place, so nothing an earlier run, or anyone
 # else, left in it is kept, and no ownership is changed across a tree this run did not make.
 ensure_root_dir "$(dirname "$R$LIBEXEC")"
+# One install at a time, from here to the end: two would stage and swap over each other. A
+# directory made beside LIBEXEC, under a parent only root can write, so only an install holds
+# it; the EXIT trap removes it, and one a killed install left is named rather than broken.
+lock="$(dirname "$R$LIBEXEC")/.localcode.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+  echo "install: $lock is held by another install; if none is running, one was killed:" >&2
+  echo "         remove it with sudo rmdir $lock and run this again" >&2
+  exit 2
+fi
+LOCK="$lock"
+# What an interrupted install left: a staged tree it never renamed in, or the old tree it had
+# renamed aside, which with no LIBEXEC is the moment between its two renames. Both are root's,
+# under the lock, and rebuilt from the checkout below, so they are removed rather than reused.
+for left in "$(dirname "$R$LIBEXEC")"/.localcode.?????? "$(dirname "$R$LIBEXEC")"/.localcode.??????.old; do
+  [ -e "$left" ] || [ -L "$left" ] || continue
+  [ -e "$R$LIBEXEC" ] || echo "install: $R$LIBEXEC is missing; an install was interrupted, and this rebuilds it" >&2
+  rm -rf "$left"
+  echo "install: removed $left, left by an interrupted install" >&2
+done
 if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; then
   echo "install: $R$LIBEXEC is a symlink or not a directory; remove it, then run this again" >&2
   exit 2

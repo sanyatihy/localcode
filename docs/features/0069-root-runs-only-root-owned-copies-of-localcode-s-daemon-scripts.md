@@ -93,7 +93,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] The ACL check refuses a directory whose listing cannot be read
 - [x] install.sh renders the plists in one pass, so a substituted value is never substituted again
 - [x] install.sh --link-only refuses a machine whose cap daemon is installed
-- [ ] install.sh holds a lock while it stages and swaps, and recovers what an interrupted install left
+- [x] install.sh holds a lock while it stages and swaps, and recovers what an interrupted install left
 - [ ] Moving a serving-user-owned log directory aside reloads the serving daemon once, so the server writes to the new serve.log
 - [ ] A RESERVE_GB override is held to the same 0–1024 bound and returned in canonical decimal
 - [ ] BACKLOG holds installer tests on a macOS CI runner
