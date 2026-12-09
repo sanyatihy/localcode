@@ -102,13 +102,14 @@ wait_healthy() {
 # A whole number of GiB from 0 to 1024 and nothing else, checked twice: both callers do shell
 # arithmetic with it, the cap daemon as root, and bash arithmetic runs a command substitution
 # in an array subscript — a reserve of "PPID[$(cmd)]" would be cmd run as root. -I because a bare
-# -c imports from the working directory first.
+# -c imports from the working directory first, and env -i because Apple's python3 is a shim
+# that DEVELOPER_DIR and its like redirect.
 reserve_gb() {
   local r
   if [ -n "${RESERVE_GB:-}" ]; then
     r="$RESERVE_GB"
   else
-    r=$(python3 -I -c '
+    r=$(/usr/bin/env -i /usr/bin/python3 -I -c '
 import json, sys
 try:
     r = json.load(open(sys.argv[1]))["reserve_gb"]

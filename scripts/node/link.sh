@@ -24,9 +24,12 @@ NETMASK="${NETMASK:-255.255.255.0}"
 #
 # Both go to ifconfig as root, so the interface has to be an interface's name and the address
 # an IPv4 address, not an option or a second word.
-link=$(MACHINE_FILE="$MACHINE" python3 -I -c '
-import ipaddress, json, os, re, sys
-path = os.environ["MACHINE_FILE"]
+#
+# Apple's python3 is a shim that DEVELOPER_DIR and its like redirect, so it runs under env -i
+# with the file passed as an argument.
+link=$(/usr/bin/env -i /usr/bin/python3 -I -c '
+import ipaddress, json, re, sys
+path = sys.argv[1]
 try:
     m = json.load(open(path))
     iface, addr = m["link_interface"], m["link_address"]
@@ -37,7 +40,7 @@ try:
     ipaddress.IPv4Address(addr)
     print(iface, addr)
 except (OSError, ValueError, KeyError, TypeError) as e:
-    sys.exit(f"{path}: no link to read ({e})")')
+    sys.exit(f"{path}: no link to read ({e})")' "$MACHINE")
 read -r iface addr <<<"$link"
 
 # The cable is out: there is no interface to configure and nothing to report. Saying so

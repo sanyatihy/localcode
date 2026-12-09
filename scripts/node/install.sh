@@ -223,8 +223,9 @@ chmod 644 "$NEW_LIBEXEC/config/$MACHINE_NAME"
 # them, to fail now rather than in a log nobody is watching: link.sh hands the interface and
 # address to ifconfig, and cap.sh does arithmetic with reserve_gb, which the cap needs. Both
 # scripts check again, since this is not the only way a file reaches them. -I because the
-# working directory, the checkout, would otherwise come first on root's import path.
-link=$(python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" "$LINK_ONLY" <<'PY'
+# working directory, the checkout, would otherwise come first on root's import path; env -i
+# because Apple's python3 is a shim that DEVELOPER_DIR and its like redirect.
+link=$(/usr/bin/env -i /usr/bin/python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" "$LINK_ONLY" <<'PY'
 import ipaddress, json, re, sys
 copy, name, link_only = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 try:

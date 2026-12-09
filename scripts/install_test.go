@@ -691,3 +691,33 @@ func TestInstallChecksWhoRanSudo(t *testing.T) {
 		t.Errorf("install.sh refused its own caller: %v\n%s", in.err, in.out)
 	}
 }
+
+// Apple's /usr/bin/python3 is a shim that DEVELOPER_DIR redirects, so root's python runs under
+// env -i: a DEVELOPER_DIR inherited by install.sh or a daemon's script changes nothing.
+func TestRootsPythonIgnoresAnInheritedDeveloperDir(t *testing.T) {
+	redirect := "DEVELOPER_DIR=" + filepath.Join(t.TempDir(), "not-a-developer-dir")
+	in := runInstall(t, testRoot(t), nil, redirect)
+	if in.err != nil {
+		t.Fatalf("install.sh under an inherited DEVELOPER_DIR: %v\n%s", in.err, in.out)
+	}
+	stubs, sudoLog := stubPATH(t, "34359738368", "0")
+	if err := os.WriteFile(filepath.Join(stubs, "swift"), []byte("#!/bin/sh\ncat >/dev/null\necho 22906503168\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	machine := filepath.Join(stubs, "machine.json")
+	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.9.9.2", "reserve_gb": 6}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	libexec := filepath.Join(in.root, installVar(t, "LIBEXEC"))
+	for _, script := range []string{"scripts/node/link.sh", "scripts/node/cap.sh"} {
+		cmd := exec.Command(filepath.Join(libexec, script))
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+stubs, "MACHINE="+machine, redirect)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s under an inherited DEVELOPER_DIR: %v\n%s", script, err, out)
+		}
+	}
+	if log, _ := os.ReadFile(sudoLog); !strings.Contains(string(log), "iogpu.wired_limit_mb=26624") {
+		t.Errorf("the cap did not read its reserve under an inherited DEVELOPER_DIR: %q", log)
+	}
+}

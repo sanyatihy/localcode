@@ -312,11 +312,12 @@ lever_firewall() {
 idle_reading() {
   local reading
   reading=$(./scripts/memprobe.sh)
-  READING="$reading" MACHINE_FILE="$MACHINE" python3 -c '
-import json, os, sys
+  # Root's python: the system's, under env -i so nothing inherited redirects Apple's shim.
+  /usr/bin/env -i /usr/bin/python3 -I -c '
+import json, sys
 
-r = json.loads(os.environ["READING"])
-path = os.environ["MACHINE_FILE"]
+r = json.loads(sys.argv[1])
+path = sys.argv[2]
 m = json.load(open(path))
 anon, wired = r["anonymous_gb"], r["wired_gb"]
 record_a, record_w = m.get("idle_anonymous_gb"), m.get("idle_wired_gb")
@@ -328,7 +329,7 @@ print(f"idle: anonymous {anon} GB against a recorded {record_a}, wired {wired} G
 sys.stdout.flush()
 if anon > record_a or wired > record_w:
     sys.exit("idle: this node reads above its own record, so it is not prepared")
-'
+' "$reading" "$MACHINE"
 }
 
 precondition_bootstrapped
