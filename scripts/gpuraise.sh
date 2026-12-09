@@ -13,6 +13,12 @@
 #   ./scripts/gpuraise.sh          # what is in force, and where it came from
 #   ./scripts/gpuraise.sh 24576    # raise to 24,576 MiB
 #   ./scripts/gpuraise.sh reset    # back to the kernel's own derivation
+# The system's own directories, before anything is looked up: root runs this, and a PATH it
+# inherited could name a directory somebody else writes. Only a test, never as root, may put
+# its stubs first.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+if [ "$EUID" != 0 ] && [ -n "${LOCALCODE_TEST_PATH:-}" ]; then PATH="$LOCALCODE_TEST_PATH:$PATH"; fi
+export PATH
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

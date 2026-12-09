@@ -86,7 +86,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh refuses a symlinked or non-root log directory and gives root's logs fresh root-owned files
 - [x] install.sh reads the machine file and each copied script once, as the invoking user, and installs exactly the bytes it validated
 - [x] A machine-file value root uses in arithmetic or as an argument is checked to be a bounded integer, an interface name or an IPv4 address first
-- [ ] link.sh, cap.sh, gpuraise.sh and gpulimit.sh export the system PATH before any lookup, and only a non-root test may prefix it
+- [x] link.sh, cap.sh, gpuraise.sh and gpulimit.sh export the system PATH before any lookup, and only a non-root test may prefix it
 - [ ] prepare.sh starts from /bin/bash and the system PATH, and looks Homebrew's binaries up as the serving user without running Homebrew's code as root
 - [ ] install.sh drops to the invoking user by a SUDO_UID that is numeric, non-zero and the SUDO_USER's own
 - [ ] Every python3 root runs is /usr/bin/python3 under env -i, with its values passed as arguments

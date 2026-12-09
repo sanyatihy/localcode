@@ -11,6 +11,12 @@
 # three quarters every headroom figure recorded before 2026-08-25 was computed from.
 #
 #   ./scripts/gpulimit.sh    # -> "21845 metal"
+# The system's own directories, before anything is looked up: root runs this, and a PATH it
+# inherited could name a directory somebody else writes. Only a test, never as root, may put
+# its stubs first.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+if [ "$EUID" != 0 ] && [ -n "${LOCALCODE_TEST_PATH:-}" ]; then PATH="$LOCALCODE_TEST_PATH:$PATH"; fi
+export PATH
 set -euo pipefail
 
 mb=$(sysctl -n iogpu.wired_limit_mb 2>/dev/null || echo 0)

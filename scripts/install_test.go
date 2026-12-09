@@ -258,8 +258,7 @@ func TestRootDaemonsRunFromTheirInstalledCopiesAlone(t *testing.T) {
 	in := install(t)
 	// 32 GiB, no cap set, and Metal's derived 21,845 MiB: the cap raises to 32 GiB less the
 	// node machine file's reserve of 6.
-	path, sudoLog := stubPATH(t, "34359738368", "0")
-	stubs := strings.SplitN(path, string(os.PathListSeparator), 2)[0]
+	stubs, sudoLog := stubPATH(t, "34359738368", "0")
 	ifconfigLog := filepath.Join(stubs, "ifconfig.log")
 	for name, body := range map[string]string{
 		"ifconfig": "#!/bin/sh\n[ $# -gt 1 ] && echo \"$@\" >> \"" + ifconfigLog + "\"\nexit 0\n",
@@ -278,7 +277,7 @@ func TestRootDaemonsRunFromTheirInstalledCopiesAlone(t *testing.T) {
 		machine, _ := env["MACHINE"].(string)
 		cmd := exec.Command(filepath.Join(in.root, program))
 		cmd.Dir = t.TempDir()
-		cmd.Env = append(os.Environ(), "PATH="+path, "MACHINE="+filepath.Join(in.root, machine))
+		cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+stubs, "MACHINE="+filepath.Join(in.root, machine))
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s from its copy: %v\n%s", label, err, out)
@@ -354,6 +353,43 @@ func TestRootRunsBashByItsPath(t *testing.T) {
 		if !strings.HasPrefix(string(body), "#!/bin/bash\n") {
 			t.Errorf("%s runs as root and does not start with #!/bin/bash", f)
 		}
+		// And its first statement is the system PATH, before anything is looked up.
+		for _, line := range strings.Split(string(body), "\n")[1:] {
+			if line = strings.TrimSpace(line); line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			if line != "PATH="+systemPATH {
+				t.Errorf("%s runs as root and its first statement is %q, not the system PATH", f, line)
+			}
+			break
+		}
+	}
+}
+
+// What the scripts root runs look up is found on the system's PATH whatever PATH they were
+// started with: an ifconfig first on an inherited PATH is never the one link.sh runs.
+func TestRootScriptsIgnoreAnInheritedPath(t *testing.T) {
+	in := install(t)
+	stubs := t.TempDir()
+	ran := filepath.Join(stubs, "ran")
+	for _, name := range []string{"ifconfig", "python3"} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\necho "+name+" >> \""+ran+"\"\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An interface no Mac has, so the system's ifconfig finds nothing and link.sh exits quietly.
+	machine := filepath.Join(stubs, "machine.json")
+	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.9.9.2"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(filepath.Join(in.root, installVar(t, "LIBEXEC"), "scripts/node/link.sh"))
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"), "MACHINE="+machine)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("link.sh: %v\n%s", err, out)
+	}
+	if log, err := os.ReadFile(ran); err == nil {
+		t.Errorf("link.sh ran a command from an inherited PATH: %s", log)
 	}
 }
 
@@ -580,8 +616,7 @@ func TestRootRefusesAMachineFileValueThatIsNotWhatItClaims(t *testing.T) {
 
 	// The installed copies, handed a file that bypassed install.sh.
 	in := install(t)
-	path, sudoLog := stubPATH(t, "34359738368", "0")
-	stubs := strings.SplitN(path, string(os.PathListSeparator), 2)[0]
+	stubs, sudoLog := stubPATH(t, "34359738368", "0")
 	ifconfigLog := filepath.Join(stubs, "ifconfig.log")
 	if err := os.WriteFile(filepath.Join(stubs, "ifconfig"),
 		[]byte("#!/bin/sh\n[ $# -gt 1 ] && echo \"$@\" >> \""+ifconfigLog+"\"\nexit 0\n"), 0o755); err != nil {
@@ -591,7 +626,7 @@ func TestRootRefusesAMachineFileValueThatIsNotWhatItClaims(t *testing.T) {
 	run := func(script string, env ...string) error {
 		cmd := exec.Command(filepath.Join(libexec, script))
 		cmd.Dir = t.TempDir()
-		cmd.Env = append(append(os.Environ(), "PATH="+path), env...)
+		cmd.Env = append(append(os.Environ(), "LOCALCODE_TEST_PATH="+stubs), env...)
 		return cmd.Run()
 	}
 	for _, env := range [][]string{

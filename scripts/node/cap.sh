@@ -8,6 +8,12 @@
 # The value is total memory less the machine file's reserve, computed here rather than
 # written into the plist: the reserve is a measurement 0056 takes on the node, and a number
 # copied into a property list is a second home for it.
+# The system's own directories, before anything is looked up: root runs this, and a PATH it
+# inherited could name a directory somebody else writes. Only a test, never as root, may put
+# its stubs first.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+if [ "$EUID" != 0 ] && [ -n "${LOCALCODE_TEST_PATH:-}" ]; then PATH="$LOCALCODE_TEST_PATH:$PATH"; fi
+export PATH
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

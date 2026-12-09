@@ -17,9 +17,11 @@ import (
 
 // stubPATH writes a `sysctl` reporting totalBytes of memory and a GPU cap of capMB, and a
 // `sudo` that records its arguments instead of running them. Both are shelled out to by
-// name, so a directory first on PATH is the whole seam. It returns the PATH to run with and
-// the file `sudo` would have written to, which stays absent when it was never called.
-func stubPATH(t *testing.T, totalBytes, capMB string) (path, sudoLog string) {
+// name, and the scripts root runs reset PATH to the system's, so the seam is a directory
+// LOCALCODE_TEST_PATH puts first, which those scripts honour only when not run as root. It
+// returns that directory and the file `sudo` would have written to, which stays absent when
+// it was never called.
+func stubPATH(t *testing.T, totalBytes, capMB string) (stubs, sudoLog string) {
 	t.Helper()
 	dir := t.TempDir()
 	sudoLog = filepath.Join(dir, "sudo.log")
@@ -33,7 +35,7 @@ func stubPATH(t *testing.T, totalBytes, capMB string) (path, sudoLog string) {
 		"*iogpu.wired_limit_mb*) echo "+capMB+" ;;\n"+
 		"*) exit 1 ;;\nesac\n")
 	write("sudo", "#!/bin/sh\necho \"$@\" >> \""+sudoLog+"\"\n")
-	return dir + string(os.PathListSeparator) + os.Getenv("PATH"), sudoLog
+	return dir, sudoLog
 }
 
 // gpuraise runs the script with those stubs and returns its exit code and its output.
@@ -48,7 +50,7 @@ func gpuraise(t *testing.T, totalBytes, capMB string, args ...string) (int, stri
 	}
 	path, sudoLog := stubPATH(t, totalBytes, capMB)
 	cmd := exec.Command(script, args...)
-	cmd.Env = append(os.Environ(), "PATH="+path)
+	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+path)
 	out, err := cmd.CombinedOutput()
 	if err != nil && cmd.ProcessState == nil {
 		t.Fatalf("running %s: %v", script, err)

@@ -7,6 +7,12 @@
 # It reconciles rather than applies once: `ifconfig` loses the address on a replug as well as
 # on a reboot, and a job that ran at load has no way to notice. Nothing is logged when the
 # address is already there, because this runs twice a minute forever.
+# The system's own directories, before anything is looked up: root runs this, and a PATH it
+# inherited could name a directory somebody else writes. Only a test, never as root, may put
+# its stubs first.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+if [ "$EUID" != 0 ] && [ -n "${LOCALCODE_TEST_PATH:-}" ]; then PATH="$LOCALCODE_TEST_PATH:$PATH"; fi
+export PATH
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
