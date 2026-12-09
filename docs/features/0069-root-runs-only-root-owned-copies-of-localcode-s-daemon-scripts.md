@@ -91,7 +91,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh drops to the invoking user by a SUDO_UID that is numeric, non-zero and the SUDO_USER's own
 - [x] Every python3 root runs is /usr/bin/python3 under env -i, with its values passed as arguments
 - [x] The ACL check refuses a directory whose listing cannot be read
-- [ ] install.sh renders the plists in one pass, so a substituted value is never substituted again
+- [x] install.sh renders the plists in one pass, so a substituted value is never substituted again
 - [ ] install.sh --link-only refuses a machine whose cap daemon is installed
 - [ ] install.sh holds a lock while it stages and swaps, and recovers what an interrupted install left
 - [ ] Moving a serving-user-owned log directory aside reloads the serving daemon once, so the server writes to the new serve.log

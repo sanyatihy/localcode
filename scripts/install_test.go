@@ -731,3 +731,32 @@ func TestInstallRefusesADirectoryWhoseACLCannotBeRead(t *testing.T) {
 	}
 	refused(t, nil, "could not be read", nil, "LOCALCODE_TEST_PATH="+stubs)
 }
+
+// The plists are rendered in one pass over their placeholders, so a value substituted in is
+// never substituted again: a machine file named after another placeholder keeps its name.
+func TestInstallRendersAValueThatLooksLikeAPlaceholderAsItself(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "config", "machine-m5max-36gb.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"__PATH__.json", "__HOME__.json", "__LIBEXEC__.json"} {
+		machine := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(machine, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in := runInstall(t, testRoot(t), nil, "MACHINE="+machine)
+		if in.err != nil {
+			t.Fatalf("install.sh: %v\n%s", in.err, in.out)
+		}
+		want := installVar(t, "LIBEXEC") + "/config/" + name
+		for _, label := range []string{"com.localcode.link", "com.localcode.gpucap"} {
+			env, _ := in.plist(t, label)["EnvironmentVariables"].(map[string]any)
+			if env["MACHINE"] != want {
+				t.Errorf("%s names MACHINE=%v, want %s", label, env["MACHINE"], want)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(in.root, want)); err != nil {
+			t.Errorf("no copy at %s: %v", want, err)
+		}
+	}
+}

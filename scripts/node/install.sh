@@ -106,6 +106,30 @@ ensure_root_dir() { # dir
   if [ ! -e "$1" ] && [ ! -L "$1" ]; then mkdir -m 755 "$1"; fi
   root_alone "$1"
 }
+# What a run that stops early leaves behind is removed: a half-built LIBEXEC, staged plists.
+NEW_LIBEXEC=""
+PLIST_STAGE=""
+cleanup() {
+  [ -z "$NEW_LIBEXEC" ] || rm -rf "$NEW_LIBEXEC"
+  [ -z "$PLIST_STAGE" ] || rm -rf "$PLIST_STAGE"
+}
+trap cleanup EXIT
+# render writes a plist from its template in one pass over the placeholders, so a value
+# substituted in — a machine file named __PATH__.json, say — is never itself substituted.
+render() { # template out
+  /usr/bin/env -i /usr/bin/python3 -I - "$1" "$2" "$PWD" "$LIBEXEC" "$ROOT_MACHINE" \
+    "$SERVE_USER" "$SERVE_HOME" "$SERVE_PATH" <<'PY'
+import re, sys
+template, out, *values = sys.argv[1:]
+names = ("CHECKOUT", "LIBEXEC", "MACHINE", "USER", "HOME", "PATH")
+by_name = dict(zip(names, values))
+with open(template) as f:
+    text = f.read()
+text = re.sub("__(" + "|".join(names) + ")__", lambda m: by_name[m.group(1)], text)
+with open(out, "w") as f:
+    f.write(text)
+PY
+}
 # A command run as another user, named by uid so no name lookup stands between this and the
 # account; in a test the caller is that user already.
 as_uid() { # uid cmd...
@@ -180,15 +204,15 @@ case "$MACHINE_NAME" in
   *) echo "install: the machine file is not a .json file: $MACHINE" >&2; exit 2 ;;
 esac
 
-# Each of these is substituted into a sed replacement and then into XML, and both take some
-# of these characters as syntax. Refusing is the fix: an escaper here would be a second
-# parser for two languages, tested by nothing, standing between a boot and a served model.
+# Each of these is substituted into XML, which takes some of these characters as syntax.
+# Refusing is the fix: an escaper here would be a second parser, tested by nothing, standing
+# between a boot and a served model.
 for field in "checkout path=$PWD" "machine file=$MACHINE" "serving user=$SERVE_USER" \
              "home=$SERVE_HOME" "PATH=$SERVE_PATH"; do
   [ -n "${field#*=}" ] || continue   # unset in --link-only, and substituted into nothing
   case "${field#*=}" in
     *'|'*|*'&'*|*'<'*|*'>'*|*'"'*|*[[:space:]]*)
-      echo "install: the ${field%%=*} holds a character sed or XML reads as syntax: ${field#*=}" >&2
+      echo "install: the ${field%%=*} holds a character XML reads as syntax: ${field#*=}" >&2
       exit 2 ;;
   esac
 done
@@ -213,7 +237,6 @@ if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; the
   exit 2
 fi
 NEW_LIBEXEC=$(mktemp -d "$(dirname "$R$LIBEXEC")/.localcode.XXXXXX")
-trap 'rm -rf "$NEW_LIBEXEC"' EXIT
 root_files="$LINK_FILES"
 [ "$LINK_ONLY" = 1 ] || root_files="$root_files $CAP_FILES"
 for f in $root_files; do
@@ -263,7 +286,7 @@ if [ -e "$R$LIBEXEC" ]; then
   mv "$R$LIBEXEC" "$OLD_LIBEXEC"
 fi
 mv "$NEW_LIBEXEC" "$R$LIBEXEC"
-trap - EXIT
+NEW_LIBEXEC=""
 [ -z "$OLD_LIBEXEC" ] || rm -rf "$OLD_LIBEXEC"
 echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
 
@@ -344,13 +367,13 @@ LABELS="com.localcode.link com.localcode.gpucap com.localcode.serve"
 [ "$LINK_ONLY" = 0 ] || LABELS="com.localcode.link"
 
 [ -z "$R" ] || mkdir -p "$R/Library/LaunchDaemons"
+PLIST_STAGE=$(mktemp -d /tmp/localcode-plist.XXXXXX)
 for label in $LABELS; do
   src="scripts/node/$label.plist"
   dst="$R/Library/LaunchDaemons/$label.plist"
-  tmp=$(mktemp /tmp/localcode-plist.XXXXXX)
-  as_uid "$INVOKER_UID" cat -- "$src" |
-    sed -e "s|__CHECKOUT__|$PWD|g" -e "s|__LIBEXEC__|$LIBEXEC|g" -e "s|__MACHINE__|$ROOT_MACHINE|g" \
-        -e "s|__USER__|$SERVE_USER|g" -e "s|__HOME__|$SERVE_HOME|g" -e "s|__PATH__|$SERVE_PATH|g" > "$tmp"
+  tmp="$PLIST_STAGE/$label.plist"
+  as_uid "$INVOKER_UID" cat -- "$src" > "$PLIST_STAGE/$label.template"
+  render "$PLIST_STAGE/$label.template" "$tmp"
   # Rendered and compared before anything is written: rewriting an identical plist and
   # bootstrapping it again would restart the server on every run of this script, which is a
   # loaded model dropped for nothing.
