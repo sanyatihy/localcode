@@ -338,7 +338,9 @@ func TestInstallGatesTheServerOnTheSwitchAlone(t *testing.T) {
 // An interpreter found through PATH is found through the caller's PATH, which under sudo is
 // the owner's: install.sh and each script root runs name bash by its path.
 func TestRootRunsBashByItsPath(t *testing.T) {
-	for _, f := range append(strings.Fields(installVar(t, "LINK_FILES")+" "+installVar(t, "CAP_FILES")), "scripts/node/install.sh") {
+	// prepare.sh is the other script the owner runs under sudo.
+	for _, f := range append(strings.Fields(installVar(t, "LINK_FILES")+" "+installVar(t, "CAP_FILES")),
+		"scripts/node/install.sh", "scripts/node/prepare.sh") {
 		body, err := os.ReadFile(filepath.Join("..", f))
 		if err != nil {
 			t.Fatal(err)
@@ -352,6 +354,10 @@ func TestRootRunsBashByItsPath(t *testing.T) {
 		}
 		if !strings.HasPrefix(string(body), "#!/bin/bash\n") {
 			t.Errorf("%s runs as root and does not start with #!/bin/bash", f)
+		}
+		// Homebrew's shellenv is Homebrew's code, which root never evaluates.
+		if regexp.MustCompile(`(?m)^[^#\n]*brew shellenv`).Match(body) {
+			t.Errorf("%s evaluates brew shellenv as root", f)
 		}
 		// And its first statement is the system PATH, before anything is looked up.
 		for _, line := range strings.Split(string(body), "\n")[1:] {
