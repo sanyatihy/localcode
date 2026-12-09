@@ -69,6 +69,15 @@ rule elsewhere is that root runs only root-owned files.
   directory, expects the caller's uid where root's is checked, skips launchd and is refused
   under root. Rejected: tests that render and copy on their own, which stayed green with
   `install.sh`'s logic reverted. What it cannot show is the privilege drop, which needs root.
+- **Nothing inherited reaches root.** Each root script sets the system PATH first, and a test
+  prefixes it through `LOCALCODE_TEST_PATH` only when `EUID` is not 0. Root's python runs
+  under `env -i`. The caller is `SUDO_UID`, checked against `SUDO_USER`, and privileges drop
+  by uid. Rejected: trusting sudo's environment, which here keeps the owner's PATH.
+- **One install at a time, and an interrupted one recovered.** A lock directory beside
+  LIBEXEC is held from staging to exit. Leftover staged or renamed-aside trees are removed and
+  LIBEXEC rebuilt. Rejected: restoring the `.old` tree, which the rebuild replaces anyway.
+- **`--link-only` refuses where the cap is installed.** Rejected: rebuilding with every
+  installed daemon's files, which would also need the other plist's machine file.
 - **The gate runs `go.mod`'s toolchain.** `make` exports `GOTOOLCHAIN` from `go.mod`, which
   works in CI, under `kit` and without mise. Rejected: a `mise.toml`, a second home for the
   version that only an activated shell reads.
@@ -96,7 +105,7 @@ rule elsewhere is that root runs only root-owned files.
 - [x] install.sh holds a lock while it stages and swaps, and recovers what an interrupted install left
 - [x] Moving a serving-user-owned log directory aside reloads the serving daemon once, so the server writes to the new serve.log
 - [x] A RESERVE_GB override is held to the same 0–1024 bound and returned in canonical decimal
-- [ ] BACKLOG holds installer tests on a macOS CI runner
+- [x] BACKLOG holds installer tests on a macOS CI runner
 
 ## Log
 

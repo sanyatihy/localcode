@@ -163,25 +163,34 @@ refusing unless `LOCALCODE_NODE=1` and refusing a value `sed` or XML would read 
 and the machine file, which both plists name by its copy. Neither plist names the checkout or
 a working directory, and both pin `PATH` to `/usr/bin:/bin:/usr/sbin:/sbin`, since anything
 running as the owner could rewrite a file there and be run as root within one 30-second
-reconcile. Stock sudoers here sets no `secure_path`, so sudo keeps the owner's PATH:
-`install.sh` and every script root runs name `/bin/bash`, and `install.sh` sets the system PATH
-before anything else. It reads each file it copies, the machine file and the plist templates
-once, as `SUDO_USER`, into a directory only root can enter, checks those bytes and renames the
-tree into place, so no symlink in the checkout can make root publish a file only root may
-read and nothing an earlier tree held survives. Every directory above the copies and the logs
-must be root's, writable by nobody else by mode or ACL, and not a symlink, or `install.sh`
-refuses; a group-writable `/Library/Logs` is refused too, since launchd reopens each log by
-path at every launch. The serving user must not be uid 0. A reserve that is not a whole
-number from 0 to 1024 GiB, an interface that is not an interface name, or an address that is
-not IPv4 is refused by `install.sh` and again by `cap.sh`, `reserve_gb` and `link.sh`, because
-bash arithmetic runs a command substitution inside an array subscript. A pull reaches root
-only when `install.sh` is run again; the link picks a new copy up at its next reconcile and
-the cap at the next boot. The server runs as the serving user, from the checkout, which that
-user may already write. `/Library/Logs/localcode` is root's: `link.log` and `gpucap.log` are
-fresh files every install, `serve.log` is the one file the serving user owns, and a directory
-an earlier install gave that user is renamed aside. `LOCALCODE_TEST_ROOT` runs `install.sh`
-without root, writing everything under that directory and touching no launchd, and is
-refused under root; `scripts/install_test.go` checks what that run writes.
+reconcile. Stock sudoers here sets no `secure_path`, so sudo keeps the owner's PATH: every
+script root runs, `install.sh` and `prepare.sh` among them, names `/bin/bash` and sets the
+system PATH as its first statement; a test may put stubs first through `LOCALCODE_TEST_PATH`,
+which none honours as root. `prepare.sh` finds Homebrew's binaries with `command -v` run as
+the serving user, so no Homebrew code runs as root. Root's python is `/usr/bin/env -i
+/usr/bin/python3 -I` with its values as arguments, because Apple's python3 is a shim that
+`DEVELOPER_DIR` redirects. `install.sh` reads each file it copies, the machine file and the
+plist templates once, as the uid in `SUDO_UID` (a number, not 0, and `SUDO_USER`'s own), into
+a directory only root can enter, checks those bytes, renders the plists in one pass so no
+substituted value is substituted again, and renames the tree into place under a lock beside
+it; a tree an interrupted install left is removed and rebuilt. Every directory above the
+copies and the logs must be root's, writable by nobody else by mode or ACL, with a readable
+ACL, and not a symlink, or `install.sh` refuses; a group-writable `/Library/Logs` is refused
+too, since launchd reopens each log by path at every launch. The serving user must not be
+uid 0, and `--link-only` refuses a machine with `com.localcode.gpucap` installed, whose files
+it would drop. A reserve that is not a whole number from 0 to 1024 GiB, an interface that is
+not an interface name, or an address that is not IPv4 is refused by `install.sh` and again by
+`cap.sh`, `reserve_gb` and `link.sh`, because bash arithmetic runs a command substitution
+inside an array subscript; `reserve_gb` returns plain decimal. A pull reaches root only when
+`install.sh` is run again; the link picks a new copy up at its next reconcile and the cap at
+the next boot. The server runs as the serving user, from the checkout, which that user may
+already write. `/Library/Logs/localcode` is root's: `link.log` and `gpucap.log` are fresh files
+every install, `serve.log` is the one file the serving user owns, and a directory anybody else
+could change is renamed aside, after which the serving daemon is reloaded once so a running
+server writes to the new log. `LOCALCODE_TEST_ROOT` runs `install.sh` without root, writing
+everything under that directory and touching no launchd, and is refused under root;
+`scripts/install_test.go` checks what that run writes. CI runs Linux, so those tests run
+only on a Mac.
 `stop.sh` stops the server whenever the daemon is loaded, since a daemon between restart
 attempts has no process to find.
 
