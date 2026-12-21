@@ -39,24 +39,35 @@ is two configs of one model that score apart, repeatably, on a suite that runs i
 - **Every rule is stated.** A hidden test checks only what the task's own text says. Each
   patch task is held to a reference answer that must pass and to near misses that must fail,
   as `TestPatchFixturesDiscriminate` does now.
-- **A task earns its place by separating.** The suite is run on Qwen4 with thinking off, at
-  `high` and at `xhigh`, three passes each. A task that scores alike at all three is replaced
-  or dropped, unless it is the only one for its skill, and TECH says so.
+- **Qwen4 must not pass it.** The suite is calibrated on Qwen4 at the settings it is served
+  with, three passes a task. A task it passes every time is made harder or replaced, whatever
+  its skill, and the suite's mean share of cases passed lands between 30% and 70%: room above
+  for a better config to show, and below for a worse one.
+- **Hard by reasoning, not by trick.** A task gets harder through rules that interact, more
+  state, a longer source or a time bound. Rejected: vague wording and unstated rules, which
+  fail a model for not guessing. The reference answer passing is what shows a task is fair.
+- **A task separates.** The calibrated suite is run with thinking off, at `high` and at
+  `xhigh`. TECH says what each task tells apart; one that tells nothing apart is replaced.
 - **The agent task is tier 2's.** `cmd/tier2` already drives Claude Code and Pi through a
   scratch checkout; it gains a fixture of several files. Its rows stay separate from tier 1's.
 
 Changed: `internal/eval`, `cmd/eval`, `cmd/report`, `cmd/tier2`, `tasks/spectrum`,
-`tasks/README.md`, `docs/TECH.md`. The evaluator, cache and diff tasks are drafted, with
-reference answers, on the local branch `hard-fixtures`.
+`tasks/README.md`, `docs/TECH.md`. Five draft tasks with reference answers are
+on the local branch `hard-fixtures`, as starting points: none is calibrated.
 
 ## Tasks
 
 - [ ] A patch row carries the share of hidden cases passed, and `cmd/report` shows it per config
-- [ ] The evaluator, cache and diff tasks are in `tasks/spectrum` with the two present ones,
-      each held to a reference answer and near misses
-- [ ] The long-context task poses one bug behind about 100,000 tokens, its rules spread through them
-- [ ] `cmd/tier2` runs a fixture of several files, and the agent task is one
-- [ ] The suite is run on Qwen4 at three reasoning levels, tasks that do not separate are
-      replaced or dropped, and TECH records what each one tells apart
+- [ ] The specification, state and format tasks are in `tasks/spectrum`, each held to a
+      reference answer and near misses, and none passed by Qwen4 in all three passes
+- [ ] The long-context task poses one bug behind about 100,000 tokens, its rules spread through them,
+      and Qwen4 does not pass it every time
+- [ ] `cmd/tier2` runs a fixture of several files, and the agent task is one that
+      Qwen4 does not finish every time
+- [ ] The whole suite, the conflict and tool tasks included, scores Qwen4 between 30% and 70%,
+      is run at three reasoning levels, and TECH records what each task tells apart
 
 ## Log
+- 2026-12-21 · The owner's rule: a suite Qwen4 can complete is not hard enough. Tasks are now
+  calibrated against it, and being the only one for its skill no longer saves a task. The
+  drafted evaluator is in doubt already: Qwen4 passed the one try that finished, thinking on.
