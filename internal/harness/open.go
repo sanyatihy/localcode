@@ -31,6 +31,7 @@ type Opened struct {
 	Args     []string
 	Env      []string
 	Writable []string
+	Hidden   []string // names of the owner's variables the harness is not given
 }
 
 // Session is how one harness is opened. Briefing is text for its system prompt, empty for
@@ -41,6 +42,8 @@ type Session struct {
 	Search   bool
 	Briefing string
 	Confined bool
+
+	parent []string // the owner's environment less what looks like a credential
 }
 
 var openers = map[string]func(Session) (Opened, error){
@@ -68,16 +71,19 @@ func Open(name string, s Session, args []string) (Opened, error) {
 	if err != nil {
 		return Opened{}, fmt.Errorf("%s is not on PATH: %w", name, err)
 	}
+	var hidden []string
+	s.parent, hidden = WithoutSecrets(os.Environ())
 	o, err := open(s)
 	if err != nil {
 		return Opened{}, err
 	}
+	o.Hidden = hidden
 	o.Bin, o.Args = bin, append(o.Args, args...)
 	return o, nil
 }
 
 func openClaude(s Session) (Opened, error) {
-	env, err := EnvFromFile(ClaudeCodeEnvFile(s.Root))
+	env, err := envFromFile(ClaudeCodeEnvFile(s.Root), s.parent)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -114,7 +120,7 @@ func openClaude(s Session) (Opened, error) {
 }
 
 func openPi(s Session) (Opened, error) {
-	env := append(piEnv(), "LOCALCODE_ENDPOINT="+s.Endpoint, "LOCALCODE_MODEL="+s.Model,
+	env := append(piEnv(s.parent), "LOCALCODE_ENDPOINT="+s.Endpoint, "LOCALCODE_MODEL="+s.Model,
 		"LOCALCODE_CONTEXT="+strconv.Itoa(s.Context))
 	if s.Search {
 		env = append(env, "LOCALCODE_SEARCH="+SearchURL)
@@ -139,6 +145,9 @@ func openCodex(s Session) (Opened, error) {
 		// takes low, high and xhigh. High is what it does when nothing is asked.
 		args = append(args, set("model_reasoning_effort", `"high"`)...)
 	}
+	// Its shell snapshot runs ~/.zshrc and hands every command what that exports, which brings
+	// back the keys the environment above was cleared of.
+	args = append(args, set("features.shell_snapshot", "false")...)
 	// No search: on 0.177 and 0.179 a session given Exa's server never called it, and one asked
 	// to by name said its tools could not be called and went through the machine for another way.
 	if s.Briefing != "" {
@@ -149,7 +158,7 @@ func openCodex(s Session) (Opened, error) {
 		// sandbox inside another: every command would fail. The outer one holds it instead.
 		args = append(args, set("sandbox_mode", `"danger-full-access"`)...)
 	}
-	return Opened{Args: args, Env: os.Environ(), Writable: homeDirs(".codex")}, nil
+	return Opened{Args: args, Env: s.parent, Writable: homeDirs(".codex")}, nil
 }
 
 func homeDirs(names ...string) []string {
@@ -224,9 +233,9 @@ func setEnv(env []string, name, value string) []string {
 // piEnv is the parent's environment with pi's own variables dropped. A session launched
 // from inside pi inherits its session id and its provider, which would point this one at
 // another session's file.
-func piEnv() []string {
+func piEnv(parent []string) []string {
 	var env []string
-	for _, kv := range os.Environ() {
+	for _, kv := range parent {
 		if name, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(name, "PI_") {
 			continue
 		}

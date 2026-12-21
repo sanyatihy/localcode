@@ -65,6 +65,10 @@ func openHarness(o opts, name string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	if n := len(h.Hidden); n > 0 {
+		fmt.Fprintf(os.Stderr, "not given to %s: %d variable(s) that look like keys. Name one in %s to pass it\n",
+			name, n, harness.PassFile())
+	}
 	if o.sandbox {
 		if h, err = confine(h, cwd, o.net); err != nil {
 			return 2, err

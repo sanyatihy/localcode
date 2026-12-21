@@ -18,8 +18,8 @@ file those keys are written in.
 
 ## Non-goals
 
-- Hiding exported variables from a session. The owner chose the file alone; the environment is
-  inherited as it was, and README says to start from a shell without keys.
+- Taking the keys out of `~/.zshrc`. That is mac-iac's, and it is what would keep them from an
+  agent that is not opened through localcode.
 - Stopping the model when a session ends. That is 0068's.
 - Search for Codex. It listed the server it was given and never called it.
 - Authentication on the endpoint. Who reaches it is the tailnet's rules to say.
@@ -37,6 +37,11 @@ file those keys are written in.
 - **`~/.zshrc` joins the refused reads.** It is a file a tool might want, unlike the others, and
   all three harnesses work without it. A link is refused at its target too, because seatbelt
   matches resolved paths.
+- **Keys are held back by name.** Read broadly, with a file to let one through, because one
+  dropped by mistake is named once and one passed by mistake is in a transcript. Rejected: a
+  list of known keys, which the next one is not on.
+- **Codex reads `~/.zshrc` no more.** Its shell snapshot brought the keys back into an
+  environment started empty, so it is switched off for the session.
 - **Codex loses its search.** A session told to use it went through the machine for another
   way, and printed the environment while looking.
 
@@ -46,6 +51,9 @@ file those keys are written in.
 - [x] `localcode start` brings the model up in the background, also from a shell with no Homebrew on its PATH
 - [x] Codex asks Qwen4 for an effort it has, and is given no search it cannot call
 - [x] `-sandbox` refuses reads of `~/.zshrc` and of the file it links to
+- [x] No harness is given a variable that looks like a credential, however it is started, unless
+      `~/.config/localcode/pass-env` names it
 
 ## Log
-
+- 2026-12-21 · Hiding exported variables was a non-goal when this was first submitted. The owner
+  then asked for it, and it joined before review.

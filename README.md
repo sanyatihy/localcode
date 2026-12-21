@@ -135,6 +135,11 @@ Its whole set costs tens of thousands of tokens before the first word.
 **Web search** is on for Claude Code and Pi, through [Exa](https://exa.ai)'s keyless service, because a local model has
 none of its own. What the model searches for leaves your machine; `-no-search` turns it off.
 
+**Your keys stay behind.** A harness is not given variables that look like credentials: any
+with `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` in its name, or a login inside a URL.
+Name one in `~/.config/localcode/pass-env`, one a line, to let it through. Files are another
+matter: without `-sandbox` a harness can still read a key written in `~/.zshrc`.
+
 ### Configuration and sandbox
 
 The default [agent config](config/agent.env) serves **49,152 tokens**, thinking off,
@@ -146,8 +151,7 @@ server is reused. See [serving measurements](docs/TECH.md#serving) and
 
 `-sandbox` confines a harness: writes to the project, its named sibling worktrees, temporary
 files, caches and the harness's own state, and network to loopback, which turns search off too.
-`-net` opens the network for that run. Reads exclude credential directories such as `~/.ssh`, and `~/.zshrc`. It does not hide what
-your shell has exported: start localcode from a shell without keys in its environment.
+`-net` opens the network for that run. Reads exclude credential directories such as `~/.ssh`, and `~/.zshrc`.
 Without `-sandbox` the harness's own permissions are what hold it.
 Additional writable paths go in `~/.config/localcode/writable`, one per line.
 See [the sandbox boundary](docs/TECH.md#the-local-model-runs-in-any-repository-sandboxed).

@@ -2315,6 +2315,15 @@ serve --bg --tcp=8081 tcp://127.0.0.1:8081`, and its home network finds the port
 **Codex is told `high` effort on Qwen4.** It sends the user's own default, and Qwen4 answers
 `medium` with HTTP 400.
 
+**A harness is not given the owner's keys.** `internal/harness/secrets.go` drops every variable
+whose name holds `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD` or `CREDENTIAL`, and any whose
+value is a URL with a login in it, unless `~/.config/localcode/pass-env` names it. The harness's
+own settings are added after. Clearing the environment is not enough for Codex: its shell
+snapshot runs `~/.zshrc` and hands the result to every command, and started from an empty
+environment it had 20 of the owner's keys back. `features.shell_snapshot=false` stops it. From a
+shell exporting 22, a command run by each of the three saw none, 2026-12-21, on Claude Code
+2.1.352 and Codex 0.177.4. A key in a file is still readable without `-sandbox`.
+
 **Flags end at the command.** `localcode serve -config x` parsed as `serve`, served the default
 and said nothing, so an argument after `serve`, `status` or `stop` is now refused.
 
@@ -2523,8 +2532,9 @@ by the file it links to, since that is where a shell's exported keys are written
 briefing names them and why, for the reason it names the writable ones: a
 refusal a session cannot explain becomes a session working around it. A session therefore
 cannot authenticate over ssh even under `-net`, which is the point of the list rather than
-a cost of it: a key it can read is a key it can copy into the working tree. **What the shell already
-exported is not covered**: a confined session inherits the environment, keys included.
+a cost of it: a key it can read is a key it can copy into the working tree. What the shell exported
+is held back before any harness starts, confined or not
+([above](#localcode-opens-a-harness-and-runs-none)).
 
 **The network is loopback-only**, so a repository's source cannot leave the machine and
 `curl | sh` fetches nothing — VISION's offline property enforced rather than configured.
