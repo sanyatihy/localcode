@@ -10,14 +10,11 @@ in it comes from Claude Code's own documentation read against 2.1.233.
 
 ## Which of the two flows you want
 
-**Working in another repository: use `localcode`** (0022), which is this configuration
-installed. It starts the server, sandboxes the agent, keeps its state out of the repository
-being visited, and carries the handoff — see [the README](../../README.md#coding-against-the-local-model).
+**Working in another repository: use `localcode claude`** (0072), which is this configuration
+installed. It starts the server, reads the window off it, and changes none of your settings — see [the README](../../README.md#coding-against-the-local-model).
 
-**Working on localcode itself: source the file above, or `claude --settings
-harness/claude-code/hooks.json`.** That is the flow the rest of this page describes, and the
-one 0008 measured. `HANDOFF.md` stays at the checkout root here; `LOCALCODE_HANDOFF_DIR` is
-what moves it, and only `localcode` sets it.
+**In this checkout the file above can be sourced**, which is the flow the rest of this page
+describes and the one 0008 measured.
 
 ## It needs the server configured for it
 
@@ -67,65 +64,6 @@ request. Only the user-settings form of it works, which is the scope this must n
 Confirmed by running the CLI in a checkout with **no environment set at all** — the session
 answered and the request arrived at the local server, so the settings file supplied both
 the endpoint and the credential.
-
-## The session handoff
-
-`HANDOFF.md` at the root of the checkout carries working state **inside** one task box:
-which files matter, what was tried, what is next. It is untracked — the branch's commits
-and the feature doc's boxes are what carry state between features, and a reviewer should
-read those rather than a diary — and it is written in this shape:
-
-    # Handoff
-    **Box:** the task box being worked, copied from the feature doc
-    **Files:** each path that matters, and why it does
-    **Tried:** what was done, and what came of it
-    **Next:** the one thing to do next
-
-Under 40 lines, because every line is read again at every session start.
-
-[`hooks/session-start.sh`](hooks/session-start.sh) prints it, and Claude Code adds a
-`SessionStart` hook's plain-text stdout to the session's context — so printing is what
-injects it. With no handoff to print it prints the shape above instead; either way it
-prints the standing instruction to keep the file current.
-
-[`hooks/pre-compact.sh`](hooks/pre-compact.sh) refuses every compaction and appends what fired
-to `results/precompact.jsonl`. Exit 2 is the only code that blocks one; neither stream reaches
-the model, so the record is a file. Both triggers are refused, because a manual `/compact`
-re-ingests the conversation exactly as an automatic one does — and what a refusal does and does
-not buy is in
-[Sessions hand off instead of compacting](../../docs/TECH.md#sessions-hand-off-instead-of-compacting).
-
-[`hooks/session-end.sh`](hooks/session-end.sh) writes a handoff when the session wrote
-none, and leaves one that exists alone. It calls no model: it reads the transcript for what
-is recorded mechanically — the files the session edited and read, its last few tool calls,
-and the last thing it said — because spending generation on a summary after the session has
-ended buys even less than compaction does. Everything it extracts is cut to one line, since
-a shell command in a transcript can be a whole heredoc.
-
-[`hooks.json`](hooks.json) is a settings document rather than a fragment, so one committed
-file has two readers: `claude --settings harness/claude-code/hooks.json` takes it directly,
-and `scripts/claude-code-settings.sh` merges it into `.claude/settings.local.json` for the
-extension, which reads only that. The command is written against `$CLAUDE_PROJECT_DIR`,
-which is the checkout — a feature is always worked in a worktree of its own, so an absolute
-path would run in only one of them.
-
-`localcode` is what runs a box across those sessions, in this checkout as in any other:
-
-    localcode "Do the topmost unticked box in docs/features/0016-hand-off-between-sessions-instead-of-compacting.md, and only that one."
-
-The instruction is re-issued to every fresh session word for word, and the chain ends on a
-handoff saying the work is done, on a repeated plan, on a session timeout or on the session
-bound — see [the README](../../README.md#one-instruction-run-until-it-is-done) for the exit
-codes. Whether the box is ticked is `kit`'s question, not the driver's.
-
-Each session gets a `CLAUDE_CONFIG_DIR` of its own, so nothing one learned reaches the next
-except through the handoff, and its transcript is the only one in that directory. That is
-also where the credential would have been: a session started this way has the one
-`claude-code.env` sets and no other. Each session's peak context is read back from that
-transcript — the largest single turn, since a session refused a compaction keeps growing.
-
-Verified in both readers at 2.1.233: a marker written into `HANDOFF.md` came back out of a
-fresh `claude -p` session, through `--settings` and through the project-scoped file.
 
 ## It is offline, and the env file is what makes it so
 

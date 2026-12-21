@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -32,9 +33,9 @@ type Opened struct {
 	Writable []string
 }
 
-// Opening is how one harness is opened. Briefing is text for its system prompt, empty for
+// Session is how one harness is opened. Briefing is text for its system prompt, empty for
 // none, and Confined says a sandbox is already around it.
-type Opening struct {
+type Session struct {
 	Served
 	Root     string // the localcode checkout its configuration is read from
 	Search   bool
@@ -42,7 +43,7 @@ type Opening struct {
 	Confined bool
 }
 
-var openers = map[string]func(Opening) (Opened, error){
+var openers = map[string]func(Session) (Opened, error){
 	"claude": openClaude,
 	"pi":     openPi,
 	"codex":  openCodex,
@@ -58,7 +59,7 @@ func OpenNames() string {
 
 // Open configures a harness for one process and changes none of its settings: a plain run
 // of it still goes where the user sent it. args are the user's own and pass through last.
-func Open(name string, s Opening, args []string) (Opened, error) {
+func Open(name string, s Session, args []string) (Opened, error) {
 	open := openers[name]
 	if open == nil {
 		return Opened{}, fmt.Errorf("%q is not a harness localcode opens", name)
@@ -75,7 +76,7 @@ func Open(name string, s Opening, args []string) (Opened, error) {
 	return o, nil
 }
 
-func openClaude(s Opening) (Opened, error) {
+func openClaude(s Session) (Opened, error) {
 	env, err := EnvFromFile(ClaudeCodeEnvFile(s.Root))
 	if err != nil {
 		return Opened{}, err
@@ -112,7 +113,7 @@ func openClaude(s Opening) (Opened, error) {
 	return Opened{Args: args, Env: env, Writable: homeDirs(".claude")}, nil
 }
 
-func openPi(s Opening) (Opened, error) {
+func openPi(s Session) (Opened, error) {
 	env := append(piEnv(), "LOCALCODE_ENDPOINT="+s.Endpoint, "LOCALCODE_MODEL="+s.Model,
 		"LOCALCODE_CONTEXT="+strconv.Itoa(s.Context))
 	if s.Search {
@@ -126,7 +127,7 @@ func openPi(s Opening) (Opened, error) {
 	return Opened{Args: args, Env: env, Writable: homeDirs(".pi")}, nil
 }
 
-func openCodex(s Opening) (Opened, error) {
+func openCodex(s Session) (Opened, error) {
 	set := func(key, toml string) []string { return []string{"-c", key + "=" + toml} }
 	args := set("model", strconv.Quote(s.Model))
 	args = append(args, set("model_provider", `"localcode"`)...)
@@ -157,4 +158,75 @@ func homeDirs(names ...string) []string {
 		out = append(out, filepath.Join(home, n))
 	}
 	return out
+}
+
+// ClaudeCodeEnvFile is the committed environment inside a checkout. Exported because it is
+// also what says a directory is a localcode checkout at all.
+func ClaudeCodeEnvFile(root string) string {
+	return filepath.Join(root, "harness", "claude-code", "claude-code.env")
+}
+
+// declared reads the window the harness was told it has. Both numbers are needed and
+// neither is guessed: a wrong reservation is a reply cut off or a prompt refused.
+func declared(env []string) (maxContext, maxOutput int, err error) {
+	read := func(name, value string, into *int) error {
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return fmt.Errorf("%s is not a number: %q", name, value)
+		}
+		*into = n
+		return nil
+	}
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		switch name {
+		case "CLAUDE_CODE_MAX_CONTEXT_TOKENS":
+			err = read(name, value, &maxContext)
+		case "CLAUDE_CODE_MAX_OUTPUT_TOKENS":
+			err = read(name, value, &maxOutput)
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	if maxContext == 0 || maxOutput == 0 {
+		return 0, 0, errors.New("claude-code.env must set both CLAUDE_CODE_MAX_CONTEXT_TOKENS " +
+			"and CLAUDE_CODE_MAX_OUTPUT_TOKENS: a session has to be told both")
+	}
+	return maxContext, maxOutput, nil
+}
+
+// setEnv replaces a variable rather than appending a second one. Two entries for one name
+// leave which of them the harness reads to the C library.
+func setEnv(env []string, name, value string) []string {
+	entry := name + "=" + value
+	out := make([]string, 0, len(env)+1)
+	replaced := false
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); k == name {
+			if replaced {
+				continue
+			}
+			kv, replaced = entry, true
+		}
+		out = append(out, kv)
+	}
+	if !replaced {
+		out = append(out, entry)
+	}
+	return out
+}
+
+// piEnv is the parent's environment with pi's own variables dropped. A session launched
+// from inside pi inherits its session id and its provider, which would point this one at
+// another session's file.
+func piEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if name, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(name, "PI_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
 }

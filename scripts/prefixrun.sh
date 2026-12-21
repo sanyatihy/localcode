@@ -20,7 +20,7 @@ LABEL="${LABEL:-$(basename "$CONFIG" .env)}"
 OUT="${OUT:-results/0018-prefix.jsonl}"
 PROBE_ARGS="${PROBE_ARGS:-}"
 # A runtime that is not llama.cpp is started by a script of its own and stopped through
-# STOP_CMD, as in scripts/pair.sh and scripts/chainrun.sh.
+# STOP_CMD, as in scripts/pair.sh.
 SERVE_CMD="${SERVE_CMD:-./scripts/serve.sh}"
 
 # The server this run started, ended by pid and waited for. stop_server waits on a pattern

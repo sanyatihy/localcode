@@ -65,9 +65,9 @@ Changed: `cmd/localcode`, `internal/chain`, `internal/transcript`, `internal/har
       on the node
 - [x] A job that outgrows the served context finishes through Claude Code's own compaction on
       Qwen4, unattended, and TECH records what it cost
-- [ ] Chains, budgets, hooks and their flags are gone, a removed flag names its replacement,
+- [x] Chains, budgets, hooks and their flags are gone, a removed flag names its replacement,
       and the scripts and packages only they used go too
-- [ ] VISION, README and TECH describe a launcher, and VISION's paragraph on the driver goes
+- [x] VISION, README and TECH describe a launcher, and VISION's paragraph on the driver goes
 
 ## Open questions
 

@@ -30,16 +30,9 @@ func openHarness(o opts, name string, args []string) (int, error) {
 	if err := ensureServer(root, o.endpoint, o.config, o.noServe, here); err != nil {
 		return 2, err
 	}
-	p, err := readProps(o.endpoint)
+	context, model, err := servedContext(o.endpoint)
 	if err != nil {
 		return 2, err
-	}
-	if p == nil || p.Settings.NCtx <= 0 {
-		return 2, fmt.Errorf("%s does not say what context it serves", o.endpoint)
-	}
-	model := p.ModelID
-	if model == "" {
-		model = filepath.Base(p.ModelPath)
 	}
 	endpoint := o.endpoint
 	if !here {
@@ -50,8 +43,8 @@ func openHarness(o opts, name string, args []string) (int, error) {
 		defer stop()
 		endpoint = proxied
 	}
-	s := harness.Opening{
-		Served: harness.Served{Endpoint: endpoint, Model: model, Context: p.Settings.NCtx},
+	s := harness.Session{
+		Served: harness.Served{Endpoint: endpoint, Model: model, Context: context},
 		Root:   root,
 		// A sandbox that closes the network closes the search with it.
 		Search:   !o.noSearch && (!o.sandbox || o.net),
@@ -74,6 +67,22 @@ func openHarness(o opts, name string, args []string) (int, error) {
 		}
 	}
 	return runForeground(h)
+}
+
+// servedContext is what the endpoint says it serves: its context, which `-config` moves and
+// no file here can know, and the name to ask for the model by.
+func servedContext(endpoint string) (int, string, error) {
+	p, err := readProps(endpoint)
+	if err != nil {
+		return 0, "", err
+	}
+	if p == nil || p.Settings.NCtx <= 0 {
+		return 0, "", fmt.Errorf("%s does not say what context it serves", endpoint)
+	}
+	if p.ModelID != "" {
+		return p.Settings.NCtx, p.ModelID, nil
+	}
+	return p.Settings.NCtx, filepath.Base(p.ModelPath), nil
 }
 
 // confine puts a harness inside the same seatbelt policy a session has always had.

@@ -144,3 +144,65 @@ func TestOptionsAfterACommandAreRefusedRatherThanIgnored(t *testing.T) {
 		}
 	}
 }
+
+func TestOpeningAHarnessWritesNothingToTheRepositoryOrItsOwnSettings(t *testing.T) {
+	root := fakeCheckout(t)
+	repo := t.TempDir()
+	t.Chdir(repo)
+	stubAgent(t, "claude", "")
+	if _, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true}, "claude", nil); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{repo, home} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("%s holds %v after a harness was opened", dir, entries)
+		}
+	}
+}
+
+func TestAServerThatIsNotReadyIsRefusedWhenNoneMayBeStarted(t *testing.T) {
+	root := fakeCheckout(t)
+	t.Chdir(t.TempDir())
+	argv := stubAgent(t, "pi", "")
+	code, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusServiceUnavailable), noServe: true}, "pi", nil)
+	if err == nil || code != 2 {
+		t.Errorf("exit %d, %v; want a refusal", code, err)
+	}
+	if _, err := os.Stat(argv); err == nil {
+		t.Error("the harness was opened on a server that is not ready")
+	}
+}
+
+// What 0072 removed says what replaced it, and only before the harness's name: after it,
+// the same spelling is the harness's own.
+func TestWhatIsRetiredNamesItsReplacement(t *testing.T) {
+	for _, argv := range [][]string{
+		{"-continue"}, {"--resume", "x"}, {"-sessions=3", "fix it"}, {"-ceiling", "50", "claude"},
+		{"-harness", "pi"}, {"sessions"}, {"account"}, {"hook", "gate"}, {"-config", "x.env", "-calls", "9"},
+	} {
+		if err := retired(argv); err == nil || !strings.Contains(err.Error(), "is gone: ") {
+			t.Errorf("%q: %v, want a refusal that says what replaced it", argv, err)
+		}
+	}
+	for _, argv := range [][]string{{"claude", "--continue"}, {"pi", "--resume", "x"}, {"serve"}, {"-config", "x", "codex", "resume"}, {}} {
+		if err := retired(argv); err != nil {
+			t.Errorf("%q is refused: %v", argv, err)
+		}
+	}
+}
+
+func TestAnInstructionIsNotTakenForACommand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	code, err := run([]string{"fix the failing test"})
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "goes to a harness") {
+		t.Errorf("exit %d, %v; want it pointed at a harness", code, err)
+	}
+}

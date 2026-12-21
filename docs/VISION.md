@@ -74,11 +74,8 @@ hardware, which is why every number here is committed rather than remembered.
 - **Not a second `kit`.** `kit` owns the work protocol: what a feature is, which one is
   next, who has claimed it, and when it is shipped. It writes `AGENTS.md` and publishes
   `kit next --json`. Nothing here re-derives any of that. This project owns how the model is
-  launched, served and driven — a session's budget, its handoff, the sandbox it runs in, and
-  the numbers each of those was settled by. Where the two meet, the driver runs a command
-  and reads an exit code; it does not read a doc format, and it does not decide what work
-  exists. **0016's `## Tasks` parser is on the wrong side of this line and predates it**,
-  which is why retiring it is a `BACKLOG.md` entry rather than a rule nobody wrote down.
+  served, and opened on a harness that already exists. It runs no sessions of its own: how a
+  session is cut, compacted or resumed is the harness's (0072).
 
 - **Not a public service.** The GB10 serves a trusted network and nothing else: no TLS,
   no per-user auth, no quotas, no billing. A shared token at most. Anyone on the network

@@ -10,20 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/sanyatihy/localcode/internal/chain"
 )
 
 // fakeCheckout builds the one file the launcher reads out of a checkout, so a test never
 // depends on the real one being where the test runner happens to stand.
 func fakeCheckout(t *testing.T) string {
 	t.Helper()
-	// A home of its own: a session's state directory hangs off it, and a test that wrote
-	// into the developer's would leave chains behind that `localcode sessions` lists.
+	// A home of its own: a sandbox policy is written under it, and a test must not leave
+	// one in the developer's.
 	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	dir := filepath.Join(root, "harness", "claude-code")
@@ -67,13 +64,6 @@ func stubAgent(t *testing.T, name, script string) string {
 	return argv
 }
 
-// stubClaude puts a recording `claude` on PATH, so the launcher can be tested without a
-// model, a server, or the several minutes a 27B answer costs.
-func stubClaude(t *testing.T, script string) string {
-	t.Helper()
-	return stubAgent(t, "claude", script)
-}
-
 // passthroughSandbox substitutes a stand-in for sandbox-exec that drops `-f PROFILE` and
 // runs the rest. It keeps these tests about what the launcher assembles, which is the part
 // that is the same on every platform; the boundary itself is asserted separately and only
@@ -115,137 +105,6 @@ func serving(t *testing.T, code, nctx int) string {
 	return srv.URL
 }
 
-// The property the whole feature rests on: a session leaves the repository it visited
-// exactly as it found it. Asserted against the launcher, which is the part this repo owns.
-func TestRunWritesNothingToTheRepository(t *testing.T) {
-	root := fakeCheckout(t)
-	stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	repo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repo, "only.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(repo)
-
-	if code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true}); err != nil || code != 0 {
-		t.Fatalf("run: code %d, err %v", code, err)
-	}
-
-	entries, err := os.ReadDir(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].Name() != "only.txt" {
-		var got []string
-		for _, e := range entries {
-			got = append(got, e.Name())
-		}
-		t.Fatalf("the repository was written to: %v", got)
-	}
-}
-
-// --tools without --allowedTools is a session that stops to ask, and an answer given once
-// is recorded in the visited repository. They travel together or the property above breaks.
-func TestRunPreapprovesTheToolsItExposes(t *testing.T) {
-	root := fakeCheckout(t)
-	argv := stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	if code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true}); err != nil || code != 0 {
-		t.Fatalf("run: code %d, err %v", code, err)
-	}
-	got, err := os.ReadFile(argv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := argsOf(got)
-	tools := flagValue(args, "--tools")
-	allowed := flagValue(args, "--allowedTools")
-	if tools == "" || tools != allowed {
-		t.Fatalf("--tools %q and --allowedTools %q must name the same set", tools, allowed)
-	}
-}
-
-// With no prompt the session is interactive; -p would make it answer once and exit.
-func TestRunIsInteractiveWithoutAPrompt(t *testing.T) {
-	root := fakeCheckout(t)
-	argv := stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	if _, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true}); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(argv)
-	// An exact token: --append-system-prompt contains "-p" and is not it.
-	if slices.Contains(argsOf(got), "-p") {
-		t.Fatalf("no prompt was given, so the session must not be -p: %s", got)
-	}
-}
-
-func TestRunRefusesWhenTheServerIsNotReady(t *testing.T) {
-	root := fakeCheckout(t)
-	stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	// 503 is what llama-server answers while it loads: something is listening, and it
-	// cannot serve yet.
-	code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root, endpoint: healthy(t, http.StatusServiceUnavailable), noServe: true})
-	if code != 2 || err == nil {
-		t.Fatalf("a loading server must refuse, got code %d err %v", code, err)
-	}
-}
-
-func TestRunPropagatesTheAgentsExitCode(t *testing.T) {
-	root := fakeCheckout(t)
-	stubClaude(t, "exit 3")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true})
-	if err != nil || code != 3 {
-		t.Fatalf("want exit 3 passed through, got %d err %v", code, err)
-	}
-}
-
-// -no-serve is what a script wants: it must refuse rather than spend twenty seconds and
-// most of the machine's memory on the caller's behalf.
-// A bound below one runs no session at all: the loop skips its body and the chain records
-// that it stopped at its bound, one session before it began. Refused before the server,
-// because finding it out by starting a model costs twenty seconds and most of the machine.
-func TestABoundBelowOneIsRefusedBeforeAnythingIsStarted(t *testing.T) {
-	for _, bound := range []int{0, -3} {
-		code, err := run(opts{ceiling: 100, calls: 30, sessions: bound, checkout: t.TempDir()})
-		if code != 2 || err == nil {
-			t.Fatalf("-sessions %d: want a refusal, got code %d err %v", bound, code, err)
-		}
-		if !strings.Contains(err.Error(), "runs nothing") {
-			t.Fatalf("-sessions %d: the refusal must say what it refuses: %v", bound, err)
-		}
-	}
-}
-
-func TestRunRefusesRatherThanServingWhenToldNotTo(t *testing.T) {
-	root := fakeCheckout(t)
-	stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	url := srv.URL
-	srv.Close() // nothing is listening now
-
-	code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root, endpoint: url, noServe: true})
-	if code != 2 || err == nil {
-		t.Fatalf("want a refusal, got code %d err %v", code, err)
-	}
-	if !strings.Contains(err.Error(), "no-serve") {
-		t.Fatalf("the refusal must say which flag caused it: %v", err)
-	}
-}
-
 func TestResolveCheckoutRefusesSomethingThatIsNotOne(t *testing.T) {
 	if _, err := resolveCheckout(t.TempDir()); err == nil {
 		t.Fatal("an empty directory is not a checkout and must be refused")
@@ -253,44 +112,6 @@ func TestResolveCheckoutRefusesSomethingThatIsNotOne(t *testing.T) {
 	if _, err := resolveCheckout(""); err == nil {
 		t.Fatal("no checkout at all must be refused, not guessed")
 	}
-}
-
-// argsOf reads the stub's record, which is one argument per line — arguments here contain
-// spaces, so splitting on whitespace would invent tokens that were never passed.
-func argsOf(b []byte) []string {
-	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-}
-
-// envOf reads the stub's record of its own environment, one variable per line.
-func envOf(t *testing.T, argv string) []string {
-	t.Helper()
-	b, err := os.ReadFile(argv + ".env")
-	if err != nil {
-		t.Fatalf("the stub recorded no environment: %v", err)
-	}
-	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-}
-
-// handoffDirOf is where a session's budget is, which is the directory the supervisor tells
-// it about through LOCALCODE_HANDOFF_DIR rather than through an argument.
-func handoffDirOf(t *testing.T, argv string) string {
-	t.Helper()
-	for _, kv := range envOf(t, argv) {
-		if v, ok := strings.CutPrefix(kv, "LOCALCODE_HANDOFF_DIR="); ok {
-			return v
-		}
-	}
-	t.Fatalf("the session was told no handoff directory")
-	return ""
-}
-
-func flagValue(args []string, name string) string {
-	for i, a := range args {
-		if a == name && i+1 < len(args) {
-			return args[i+1]
-		}
-	}
-	return ""
 }
 
 func TestStatusReportsWhatIsServed(t *testing.T) {
@@ -557,8 +378,16 @@ func TestSandboxRefusesToReadACredentialRoot(t *testing.T) {
 	}
 	// And a toolchain, which is the reason reads are open at all.
 	if _, err := exec.LookPath("go"); err == nil {
-		if out, err := exec.Command("/usr/bin/sandbox-exec", "-f", profile,
-			"go", "version").CombinedOutput(); err != nil {
+		// A home of its own, removed as far as it goes. go writes its telemetry under its home,
+		// and t.TempDir's cleanup once found that directory not empty and failed the test.
+		goHome, err := os.MkdirTemp("", "localcode-go-home-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(goHome) //nolint:errcheck // see above
+		cmd := exec.Command("/usr/bin/sandbox-exec", "-f", profile, "go", "version")
+		cmd.Env = append(os.Environ(), "HOME="+goHome)
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("a toolchain must still run: %v: %s", err, out)
 		}
 	}
@@ -723,179 +552,6 @@ func TestNetOpensOutboundForTheSession(t *testing.T) {
 	}
 }
 
-// The session is budgeted before it starts, and it is told where to write in the same
-// breath: the directory it may write to and the directory the spec names are one, or the
-// only call the gate permits is the one the harness refuses.
-func TestRunBudgetsTheSessionAndOpensTheDirectoryItMustWrite(t *testing.T) {
-	root := fakeCheckout(t)
-	argv := stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	if code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root,
-		endpoint: healthy(t, http.StatusOK), noServe: true}); err != nil || code != 0 {
-		t.Fatalf("run: code %d err %v", code, err)
-	}
-	got, err := os.ReadFile(argv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := flagValue(argsOf(got), "--add-dir")
-	if dir == "" {
-		t.Fatalf("the session was given no directory to write its handoff in:\n%s", got)
-	}
-	// The budget is in the session's own directory and the handoff path is the chain's:
-	// the prompt names the second so it does not move between sessions, and the hook
-	// finds the first through the environment rather than through an argument.
-	spec, err := chain.ReadSpec(handoffDirOf(t, argv))
-	if err != nil {
-		t.Fatalf("the session was not budgeted: %v", err)
-	}
-	if spec.Handoff != filepath.Join(dir, chain.HandoffName) {
-		t.Fatalf("the handoff must be in the directory the session may write: %s", spec.Handoff)
-	}
-	// The harness's own check on the declaration is off, or a quarter of the window is held
-	// back by an undocumented fraction this repo cannot account for.
-	const off = "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1"
-	if env := envOf(t, argv); !slices.Contains(env, off) {
-		t.Fatalf("the session must run with %s", off)
-	}
-	// The headroom of a 45,056 window: less a quarter for a turn's results, less the 6,144
-	// the turns after the gate's last reading were measured to generate.
-	if spec.Limits.Ceiling != 27648 || spec.Limits.Calls != 30 {
-		t.Fatalf("the flags must reach the session: %+v", spec.Limits)
-	}
-}
-
-// A window nothing fits in is refused before a cold ingest is spent discovering it. The
-// server is what starves it, because the server is what the window is now taken from: 8,192
-// served less the 4,096 kept for a reply leaves a session less than its own preamble.
-func TestRunRefusesAWindowNothingFitsIn(t *testing.T) {
-	root := fakeCheckout(t)
-	stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root,
-		endpoint: serving(t, http.StatusOK, 8192), noServe: true})
-	if code != 2 || err == nil {
-		t.Fatalf("a window under the preamble must be refused: code %d err %v", code, err)
-	}
-}
-
-// The point of the change: naming a config moves the wall and the budget together. The
-// file declares 45,056 throughout these tests; a server at 32,768 must budget the session
-// for that instead, or a chain runs against a wall 16,384 tokens further away than the one
-// it has and dies on `Prompt is too long` with no handoff written.
-func TestRunBudgetsAgainstTheServedContextAndNotTheFile(t *testing.T) {
-	root := fakeCheckout(t)
-	argv := stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	if code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root,
-		endpoint: serving(t, http.StatusOK, 32768), noServe: true}); err != nil || code != 0 {
-		t.Fatalf("run: code %d err %v", code, err)
-	}
-	spec, err := chain.ReadSpec(handoffDirOf(t, argv))
-	if err != nil {
-		t.Fatalf("the session was not budgeted: %v", err)
-	}
-	// 32,768 served is declared whole; less the 4,096 the harness keeps whatever it is
-	// told, and three quarters of the rest is the 21,504 it will actually send; less a
-	// quarter of that for a turn's results and 6,144 for the turns is the ceiling.
-	if spec.Limits.Window != 28672 || spec.Limits.Ceiling != 15360 {
-		t.Fatalf("the served context must be what bounds the session: %+v", spec.Limits)
-	}
-}
-
-// A server that will not say what it serves cannot be budgeted against, and guessing is
-// the failure this whole change is about.
-func TestRunRefusesAServerThatReportsNoContext(t *testing.T) {
-	root := fakeCheckout(t)
-	stubClaude(t, "exit 0")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, checkout: root,
-		endpoint: serving(t, http.StatusOK, 0), noServe: true})
-	if code != 2 || err == nil {
-		t.Fatalf("a server reporting no context must be refused: code %d err %v", code, err)
-	}
-}
-
-// The gate end to end: the harness's payload in, the harness's exit code out.
-func TestHookRefusesWithExitTwoAndPermitsWithZero(t *testing.T) {
-	dir := t.TempDir()
-	limits, err := chain.NewLimits(45056, 4096, 50, 2, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := chain.WriteSpec(dir, chain.Spec{Limits: limits,
-		Handoff: filepath.Join(dir, chain.HandoffName)}); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("LOCALCODE_HANDOFF_DIR", dir)
-
-	call := `{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"go test ./..."}}`
-	for i := 1; i <= limits.Calls; i++ {
-		if code, err := hookWith(call); err != nil || code != 0 {
-			t.Fatalf("call %d must be permitted: code %d err %v", i, code, err)
-		}
-	}
-	if code, err := hookWith(call); err != nil || code != 2 {
-		t.Fatalf("the call past the budget must be refused with 2: code %d err %v", code, err)
-	}
-	// And the way out stays open, or the session dies holding what it learned.
-	out := `{"session_id":"s1","tool_name":"Write","tool_input":{"file_path":"` + dir + `/HANDOFF.md"}}`
-	if code, err := hookWith(out); err != nil || code != 0 {
-		t.Fatalf("the handoff must still be permitted: code %d err %v", code, err)
-	}
-}
-
-// An unbudgeted session is left alone rather than refused: standing aside leaves it
-// behaving as it did before this feature, and refusing would make it useless in silence.
-func TestHookStandsAsideWhenNothingBudgetedTheSession(t *testing.T) {
-	t.Setenv("LOCALCODE_HANDOFF_DIR", t.TempDir())
-	code, err := hookWith(`{"session_id":"s1","tool_name":"Bash","tool_input":{}}`)
-	if err != nil || code != 0 {
-		t.Fatalf("code %d err %v", code, err)
-	}
-}
-
-// hookWith runs the hook against a payload, with stdin standing in for the harness.
-func hookWith(payload string) (int, error) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		return 0, err
-	}
-	if _, err := w.WriteString(payload); err != nil {
-		return 0, err
-	}
-	_ = w.Close()
-	old := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = old; _ = r.Close() }()
-	return hook("gate")
-}
-
-// The clock bounds a session nobody is watching. On one somebody is, it would end the work
-// mid-thought: an interactive session is cancelled with Ctrl-C, not by a timer.
-func TestTheClockDoesNotRunOnAnInteractiveSession(t *testing.T) {
-	root := fakeCheckout(t)
-	// Longer than the timeout, and it must still be allowed to finish.
-	stubClaude(t, "sleep 1")
-	passthroughSandbox(t)
-	t.Chdir(t.TempDir())
-
-	quiet(t)
-	code, err := run(opts{ceiling: 100, calls: 30, sessions: 4, timeout: 50 * time.Millisecond,
-		checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true})
-	if err != nil || code != 0 {
-		t.Fatalf("an interactive session must not be stopped by the clock: code %d err %v", code, err)
-	}
-}
-
 // `kit claim` prints `git worktree add ../<repo>-<id>`, and that failed under the sandbox
 // with `Operation not permitted` on a real repository: writes stopped at the working
 // directory. The model recovered by putting the worktree inside the repository, which is
@@ -997,150 +653,6 @@ func TestBriefingNamesTheDeniedRootsAndWhy(t *testing.T) {
 	}
 }
 
-// piCheckout adds what the pi adapter reads out of a checkout: the provider file it loads
-// and takes the model id and the output reservation from, the extension that holds a
-// session to its budget, and the settings a session is served.
-func piCheckout(t *testing.T, root string) {
-	t.Helper()
-	dir := filepath.Join(root, "harness", "pi")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	provider := "export default async function (pi) {\n  pi.registerProvider(\"local\", {\n" +
-		"    models: [\n      {\n        id: \"served/model:Q4\",\n        maxTokens: 4096,\n" +
-		"      },\n    ],\n  });\n}\n"
-	for name, body := range map[string]string{
-		"local-provider.js":       provider,
-		"localcode-gate.js":       "export default function (pi) {}\n",
-		"settings.json.reference": "{}\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// The point of the flag: one token changed runs the same instruction in another agent,
-// with the same tool set, the same briefing and the same budget.
-func TestHarnessPiStartsTheSessionPiWouldRun(t *testing.T) {
-	root := fakeCheckout(t)
-	piCheckout(t, root)
-	argv := stubAgent(t, "pi", "exit 0")
-	passthroughSandbox(t)
-	quiet(t)
-	t.Chdir(t.TempDir())
-
-	if code, err := run(opts{harness: "pi", ceiling: 100, calls: 30, sessions: 1, checkout: root,
-		endpoint: healthy(t, http.StatusOK), noServe: true, args: []string{"fix", "the", "tests"}}); err != nil {
-		t.Fatalf("run: code %d err %v", code, err)
-	}
-	got, err := os.ReadFile(argv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := argsOf(got)
-	for _, want := range []string{"--tools", "read,edit,write,bash", "--provider", "local",
-		"--model", "served/model:Q4", "-p", "fix the tests"} {
-		if !slices.Contains(args, want) {
-			t.Errorf("the session was not given %q:\n%s", want, got)
-		}
-	}
-	// The briefing the incumbent's arm gets, or the two arms differ by more than the flag.
-	// Searched over the whole record rather than one argument: the briefing has newlines
-	// in it, and the stub writes an argument per line.
-	for _, want := range []string{"HANDOFF.md", "sandbox", "tool calls"} {
-		if !strings.Contains(string(got), want) {
-			t.Errorf("the briefing does not mention %q:\n%s", want, got)
-		}
-	}
-	// The session's own directory is where pi is told to write, so what it cost is read
-	// back without searching for it.
-	dir := handoffDirOf(t, argv)
-	if flagValue(args, "--session-dir") != dir {
-		t.Errorf("pi must write its session where the driver kept it: %q", flagValue(args, "--session-dir"))
-	}
-	spec, err := chain.ReadSpec(dir)
-	if err != nil {
-		t.Fatalf("the session was not budgeted: %v", err)
-	}
-	if spec.Harness != "pi" {
-		t.Errorf("the session's record must say which agent ran it: %q", spec.Harness)
-	}
-	// 49,152 served whole, less the 4,096 the provider file declares for a reply.
-	if spec.Limits.Window != 45056 {
-		t.Errorf("the window must be the served context less pi's own reservation: %+v", spec.Limits)
-	}
-}
-
-// A harness nobody drives is refused by name, with the ones that are: a chain silently run
-// in another agent is a comparison of nothing.
-func TestAnUnknownHarnessIsRefusedAndNamesTheOnesThereAre(t *testing.T) {
-	root := fakeCheckout(t)
-	t.Chdir(t.TempDir())
-	code, err := run(opts{harness: "cursor", ceiling: 100, sessions: 1, checkout: root,
-		endpoint: healthy(t, http.StatusOK), noServe: true})
-	if code != 2 || err == nil {
-		t.Fatalf("an unknown harness must be refused: code %d err %v", code, err)
-	}
-	for _, want := range []string{"cursor", "claude-code", "pi"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal does not name %q: %v", want, err)
-		}
-	}
-}
-
-// `localcode hook` with no name fell through the dispatch and became the instruction
-// "hook": a server started, a model loaded, and a chain did whatever it made of the word.
-// A mistyped subcommand did the same.
-func TestAWordThatIsNotACommandIsRefusedRatherThanRun(t *testing.T) {
-	for _, tc := range []struct {
-		name, want string
-		args       []string
-	}{
-		{name: "a subcommand given nothing", args: []string{"hook"}, want: "hook needs a name"},
-		{name: "a mistyped subcommand", args: []string{"statu"}, want: "is not a command"},
-		{name: "another", args: []string{"sesions"}, want: "is not a command"},
-		{name: "a single word nobody meant as work", args: []string{"asdf"}, want: "is not a command"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if !refusable(tc.args) {
-				t.Fatalf("%v was taken as work for the model", tc.args)
-			}
-			if err := notACommand(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("refusal %v does not say %q", err, tc.want)
-			}
-		})
-	}
-}
-
-// The other half: a real instruction must still reach the model, and a real subcommand must
-// still reach its own path.
-func TestWorkAndCommandsBothStillGetThrough(t *testing.T) {
-	for _, args := range [][]string{
-		{"fix", "the", "median", "bug"},
-		{"Do the topmost unticked box in docs/features/0049.md"},
-		{"status"}, {"sessions"}, {"account"}, {"serve"}, {"stop"},
-		{"hook", "gate"}, {"account", "20260828-101010"},
-	} {
-		if refusable(args) {
-			t.Fatalf("%v was refused", args)
-		}
-	}
-}
-
-// The refusal names the hooks, so it has to name the ones that exist.
-func TestTheHooksNamedInTheRefusalAreTheOnesThatRun(t *testing.T) {
-	dir := t.TempDir()
-	if err := chain.WriteSpec(dir, chain.Spec{Handoff: filepath.Join(dir, chain.HandoffName)}); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range hookNames {
-		if _, err := chain.Hook(name, strings.NewReader(`{"session_id":"s"}`), dir); err != nil {
-			t.Fatalf("the refusal names %q, which internal/chain does not run: %v", name, err)
-		}
-	}
-}
-
 // What counts as this machine decides what the sandbox admits, whether a missing server
 // may be started from here, and which harnesses can be pointed at the endpoint. All three
 // read the same answer, so the answer is held here for every shape a URL arrives in.
@@ -1184,7 +696,7 @@ func TestAnEndpointIsClassifiedThisMachineOrAnother(t *testing.T) {
 // Refused before anything runs: the checkout is not resolved, no server is asked and no
 // sandbox is written, because none of them can be decided without this answer.
 func TestAnUnparseableEndpointIsRefusedBeforeAnythingRuns(t *testing.T) {
-	code, err := run(opts{ceiling: 100, calls: 30, sessions: 1, endpoint: "mac.local:8081"})
+	code, err := run([]string{"-endpoint", "mac.local:8081", "status"})
 	if code != 2 || err == nil {
 		t.Fatalf("want a refusal, got code %d err %v", code, err)
 	}
@@ -1660,32 +1172,6 @@ func TestTheStatusRouteRefusesWhatItCannotName(t *testing.T) {
 	}
 	if statusAsked {
 		t.Error("only a 404 from /props may send the launcher to /status")
-	}
-}
-
-// A machine's own launcher settings come from ~/.config/localcode/localcode.env: absent or
-// silent it changes nothing, a count is read, and a value that is not one is refused before
-// a session is budgeted on it.
-func TestLocalResultCapIsReadFromTheMachinesSettings(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	if got, err := localResultCap(); err != nil || got != 0 {
-		t.Fatalf("no file: got %d err %v", got, err)
-	}
-	path, _ := localSettingsPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("RESULT_CAP_TOKENS=\"2560\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := localResultCap(); err != nil || got != 2560 {
-		t.Errorf("got %d err %v, want 2560", got, err)
-	}
-	if err := os.WriteFile(path, []byte("RESULT_CAP_TOKENS=\"lots\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := localResultCap(); err == nil {
-		t.Error("a value that is not a count must be refused")
 	}
 }
 

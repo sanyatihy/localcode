@@ -36,7 +36,7 @@ Design arguments stay in the feature docs; this is the state of the machine.
 **Driving it**
 
 - [Claude Code against the local endpoint](#claude-code-against-the-local-endpoint)
-- [Sessions hand off instead of compacting](#sessions-hand-off-instead-of-compacting)
+- [localcode opens a harness and runs none](#localcode-opens-a-harness-and-runs-none)
 - [Pi drives a chain for half the ingest, and the incumbent is displaced at this job](#pi-drives-a-chain-for-half-the-ingest-and-the-incumbent-is-displaced-at-this-job)
 - [A chain's clock is its model calls, and half its ingest is preamble](#a-chains-clock-is-its-model-calls-and-half-its-ingest-is-preamble)
 
@@ -2278,62 +2278,40 @@ another machine.
 Client configuration lives in [`harness/claude-code/`](../harness/claude-code/) with the
 other harnesses, not here.
 
-## Sessions hand off instead of compacting
+## localcode opens a harness and runs none
 
-A session in this checkout writes `HANDOFF.md`, untracked working state inside one task box.
-Three Claude Code hooks carry it: `SessionStart` prints it into the next session's context,
-`PreCompact` refuses every compaction, and `SessionEnd` extracts one from the transcript when
-the session wrote none. `localcode` is what runs the chain of sessions those hooks carry a
-handoff between. Nothing here reads a feature doc's `## Tasks` boxes: judging what a session
-delivered is `kit`'s side of the boundary. The wiring is in
-[`harness/claude-code/`](../harness/claude-code/README.md) with the rest of the client
-configuration.
+`localcode <harness> [args]` starts the server when nothing answers, reads the context and the
+model's name off it, and runs Claude Code, Pi or Codex as a child in the same terminal, with
+the user's arguments untouched and its exit code passed through (0072). `internal/harness/open.go`
+holds one opener a harness and is the only place that names one.
 
-**A refused compaction does not end the session.** The turn completes and `PreCompact` fires
-again on the next one, once per turn. Not only over a threshold: under 0023's gate it fired
-before every turn of a session whose context ran 4,325 to 6,183 of an 11,264 window, so a
-count of refusals measures turns rather than pressure, and the twenty refusals 0016 opened
-with are twenty turns. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` was tried against it and changed
-nothing, so nothing here sets it. What ends a session is
-`CLAUDE_CODE_MAX_CONTEXT_TOKENS` refusing a send it cannot fit, so the refusal buys the
-generation a summary would have cost and nothing else — bounding a session is the driver's
-job. Measured at 2.1.233, on both triggers.
+**Nothing is written to a harness's own settings.** Claude Code takes the endpoint, model names
+and window in its environment, from `harness/claude-code/claude-code.env` with the machine's
+`~/.config/localcode/claude-code.env` over it, and the window is what is served less the reply
+it reserves. Pi takes a provider registered by `harness/pi/served.js`, loaded with `-e`. Codex
+takes `-c` overrides, which its help calls deprecated on 0.179. A plain run of any of them is
+unchanged.
 
-**`SessionStart` sends `source`, not `session_start_reason`.** All three events fire in a
-print session, which is the form the driver runs.
+**Search is Exa's keyless one, given for the session**, because a local model has none: Claude
+Code's own runs on Anthropic's side and answers empty. `-no-search` leaves it out, and so does a
+sandbox without `-net`.
 
-**The pressure this relieves may be the incumbent's own.** Pi ingests a fifth as much per
-task, so a harness that spends less of the window may need less of the mechanism. Nothing here
-separates the two.
+**`-sandbox` puts the harness under the policy below**, with its own state directory writable.
+Codex confines its commands with the same mechanism and macOS refuses one sandbox inside
+another, so it is told to leave that to the outer one. On the node, 2026-12-21, all three wrote
+inside the project and were refused a write in the home directory, `https://example.com` and
+`~/.ssh`.
 
-**Whether any of this is worth its cost is unmeasured.** The before/after is one box driven
-with the mechanism and without it, and
-[0011](features/0011-split-planning-and-grinding-across-frontier-and-local-models.md) is
-where boxes are driven locally, so it is where those runs happen. Until then this is
-apparatus, not a result.
+**Flags end at the command.** `localcode serve -config x` parsed as `serve`, served the default
+and said nothing, so an argument after `serve`, `status` or `stop` is now refused.
 
-## One package knows which agent a chain runs in
-
-`harness.Agent` is what the driver needs of a harness: the window it must be told it has,
-what one chain writes before its first session, the command for one session, where the
-agent files what that session cost, where it keeps its own state so the sandbox can let it,
-and how its event stream reads. `cmd/localcode` names no agent, and a test in
-`internal/harness` holds that: it parses every file of `cmd/localcode`, `internal/chain`
-and `internal/transcript` with the comments dropped and fails on a harness's name, its API,
-its event shapes or its files. Comments are exempt on purpose — that is where a decision
-records which agent it was taken against.
-
-Which agent ran a session is in that session's `session.json`, so a chain read back long
-afterwards is read by the right adapter. A chain recorded before that field existed reads
-as the default, which is what it will have been.
-
-What a session cost is read by the adapter that ran it: `Recorder` answers where the
-session filed its record, the peak and turns in it, and every call it made. So `localcode
-account` reports a Pi chain in the columns it reports an incumbent one in — measured over
-two Pi sessions: 2,764 tokens of preamble, 3,119 ingested, 15,853 reused, 585 generated,
-107.3 s of 109 s inside a call, decode 7.62 tok/s.
+localcode used to run agents in budgeted sessions that handed off to one another (0022, 0023,
+0025, 0027, 0036, 0038, 0039, 0066). 0072 retired that: at 262,144 tokens the handoff cost more
+than it gave. The measurements taken through it are kept below and say so.
 
 ## Pi drives a chain for half the ingest, and the incumbent is displaced at this job
+
+*Measured through the sessions localcode ran until 0072. The figures stand; the code behind them is gone.*
 
 Four chains, two an arm, one instruction each: build a project from scratch out of a
 directory holding two months of a private work project's export data, plan its own features,
@@ -2385,308 +2363,9 @@ And the arms only measure the harness where nothing else is in reach — an earl
 that could see a sibling checkout solving the same task spent all three of its sessions
 reading it, which is a fact about the fixture and not about Pi.
 
-## A session is budgeted rather than left to fill up
-
-0016 made a full context survivable; this keeps a session from reaching one. Every session
-`localcode` starts carries a budget derived from the window the harness was declared, and
-two hooks enforce it — `localcode hook gate` on `PreToolUse`, `localcode hook stop` on
-`Stop`. Neither asks the model for anything, because instruction was measured not to work:
-a session told in prose to spend three commands reached compaction anyway, and one warned at
-45% of its window acknowledged the warning and carried on.
-
-**Pi is held to that budget by the same binary.** A `tool_call` handler in
-[`harness/pi/localcode-gate.js`](../harness/pi/localcode-gate.js) fills the gate's payload
-from Pi's vocabulary and runs `localcode hook gate`, so the two harnesses cannot hold a
-session to two budgets. The context comes in on the payload as `peak_tokens` rather than
-off a transcript: Pi reports its own, and that reading sums the same four usage fields a
-Claude Code transcript is read for.
-
-**That session cannot compact.** `session_before_compact` cancels every trigger — manual,
-threshold and overflow — and
-[`harness/pi/settings.json.reference`](../harness/pi/settings.json.reference), seeded into
-the `PI_CODING_AGENT_DIR` a run is given, serves a compaction reserve of 0 so the threshold
-sits at the whole served context rather than 16,384 tokens below it. Measured at an
-8,192-token window with the recent-token floor at 100: the default reserve compacted a
-two-prompt session twice, the served reserve compacted it none, and the cancel alone
-compacted it none.
-
-**And it cannot end having handed nothing on.** `localcode hook stop` answers an
-`agent_end` handler, and its refusal is delivered as a follow-up message rather than an
-exit code, because a message queued there is what Pi continues on. The grace is the Stop
-hook's two refusals: measured, a session given `write` answered the first refusal with a
-handoff, and one given only `read` was refused twice and then allowed to end.
-
-**The ceiling is derived from what lands after it.** The gate decides on the context as the
-transcript last recorded it, and two things arrive after that reading: the results of the
-calls it is permitting, and what the turns that follow them generate. So the ceiling is the
-window less a quarter for results and less 6,144 tokens for the turns, and that is also the
-default: as high as the arithmetic allows and no higher. The window it is a fraction of is
-the served context less what a reply may generate, which is the whole of what the server
-will take. `-ceiling` only lowers it, and lowering it buys no safety the reserve does not
-already buy while costing a handoff — measured at half the window, a session could not both
-read a file and edit it, which `Edit` requires of it, so the chain wrote handoffs and never
-changed a line. A window with no room left for the preamble is refused rather than clamped:
-a session started in one spends a cold ingest to say `Prompt is too long`.
-
-**The two terms are bounded differently, and only one of them by the gate.** A quarter of
-the window is exactly the four maximum-sized results a turn is permitted, so that term is a
-bound the gate itself creates. Nothing bounds what the turns generate except the reply the
-harness would allow, and the reserve held twice that — 8,192 tokens — for turns measured at
-2,774 in the worst session of eight chains. The turn term is therefore the measurement below
-and not the bound: twice the worst recorded, which leaves the whole reserve at 2.1x the
-largest growth ever seen past that reading, at both windows this project serves. It buys
-2,048 tokens of ceiling and costs the smallest contexts: a served context under about 24,576
-now leaves too little to read a file, change it and see what that did, and is refused rather
-than run.
-
-**What lands after that reading, measured across every chain here.** Eight chains and 69
-scored sessions — five against the generated fixture, three against a private work
-repository — and 54 of them ended on the ceiling rather than on a call budget or on their
-own work. The overshoot past the ceiling runs 342 to 5,486 tokens with a median of 1,956,
-and the session that came closest to the wall left 12,946 tokens of window unspent. Read
-from the transcripts of the 51 whose state directories survive, what arrives after the last
-model call at or under the ceiling is **at most four turns**: they generate 1,450 tokens at
-the median and 2,774 at the worst, and grow the context by 2,396 and 7,881. So the two
-reserve terms are not equally wrong. The results reach 72% of the four-maximum-sized-results
-bound the gate itself creates, which no run has spent; the turns reach a third of twice the
-output reservation held for them, and nothing in the distribution comes near it. The rows
-are in
-[data/2026-08-25-m2max-32gb-0037-overshoot.jsonl](data/2026-08-25-m2max-32gb-0037-overshoot.jsonl).
-
-**The harness's own context check is off for the sessions `localcode` starts.** It is a
-second answer to a question this repo has already answered: it exists to stop a session
-sending a prompt the server will refuse, which is what the gate does — from a transcript
-reading, against a ceiling, with a handoff on the other side of the denial. Left on it holds
-back about a quarter of whatever it is told, by an undocumented fraction, so a window derived
-from it is a window nobody can account for. With
-`CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1` the window is what the server will
-take — measured, a 44,509-token prompt is sent against a 49,152 context where the check
-refused anything past 34,258. `harness/claude-code/claude-code.env` still leaves it on,
-because a session somebody runs by hand has no gate.
-
-**What replaces it is llama-server's own 400, and the driver records it.** `request (49509
-tokens) exceeds the available context size (49152 tokens)` — both numbers, so a session that
-overran says by how much. The harness surfaces the body verbatim and does not recover, so
-the supervisor reads it out of the event stream and writes it to the session's row as
-`context_overrun`. One appearing at all means the budget was wrong: the ceiling and the
-reserve exist so that no prompt this driver sends can reach it.
-
-**The harness sends at most three-quarters of the context it was declared, less its
-reservation — with its own check left on.** Bisected at four declarations against one 49,152 server, by padding a prompt
-to an exact served-token count and reading whether it was sent: at 49,152 declared with
-4,096 reserved the largest prompt that went through counted 34,008 tokens and the smallest
-refused 34,258 — 0.755 of the 45,056 the arithmetic here calls the window, and 0.692 of the
-context. The other three walls sit at 0.768, 0.794 and 0.757 of that same quantity, so
-**three-quarters is under every one of them** while `declared − reservation` is above all
-four. The refusal is the harness's own — `Prompt is too long`, exit 1, and nothing reaches
-the server — which is what makes the measurement cheap in one direction and a cold ingest in
-the other. The rows are in
-[data/2026-08-25-m2max-32gb-0037-prompt-wall.jsonl](data/2026-08-25-m2max-32gb-0037-prompt-wall.jsonl),
-and [`scripts/promptwall.sh`](../scripts/promptwall.sh) re-runs it.
-
-**With the check on, the output reservation is subtracted twice, and it is the smaller
-mistake.** The
-largest prompt the harness will send at a declared 49,152 is 34,008 tokens; with the whole
-4,096 reservation on top that is 38,104 of the 49,152 served, so declaring the served
-context in full cannot overrun it — the same prompt is refused at a declared 48,128 and sent
-at 48,640, which is the wall read the other way round. What the declaration was hiding is
-larger: at the shipped declaration of 45,056 the window was taken as 40,960 while the
-harness would not send past about 31,200, so every session was budgeted against a wall
-10,000 tokens further out than the one it would actually hit.
-
-**A turn is bounded as well as a session, at four calls.** One transcript reading otherwise
-decides a whole turn's calls, because the harness issues them together and nothing changes
-while they run. The count is one file a session carrying a line per call — the reading that
-call was decided against — and a turn is the run of lines that agree, because a counter
-named after the reading is a file per turn and one chain left 1,247 of them. The reading is
-the peak and the transcript's assistant rows together, so two turns that report one context
-get a bound each; a harness that keeps its own context reports no rows, and there the peak
-is the whole of it.
-
-**Measured end to end.** Eight independent Go bugs, one per file, at a 16,384 wall — a
-12,288 prompt budget and a 7,168 ceiling. Three sessions, 1,115 s, 20,565 tokens ingested,
-all eight tests passing, and the first two both denied at their ceiling mid-work so no
-single session could have done it. Peaks of 10,090, 8,819 and 5,834 against a 12,288
-budget: the overshoot past the ceiling is about 2,900 tokens, which is what the
-quarter-window reserve is for. Each handoff carried results — which files were fixed, which
-test still failed, what `go test` said — and the rows are in
-[data/2026-08-22-m2max-32gb-0023-chain.jsonl](data/2026-08-22-m2max-32gb-0023-chain.jsonl).
-
-**A handoff cannot carry the right to edit.** `Edit` fails on a file the session has not
-`Read`, so every session in a chain pays the read for every file it changes, however well
-the handoff describes it. A read and an edit cost about 350 tokens a file at a 12,288 wall,
-which is what sets how many files a session can get through before its ceiling. The
-appended system prompt says so, because a session that surveys before it acts spends its
-whole ceiling on reads it cannot follow up — measured, three times over.
-
-**A tool call costs about 680 tokens, and a generated fixture says a third of that.** Over
-the 35 scored sessions of the longest chain run here — one instruction against real source,
-at a 22,528 ceiling and at 10,240 — the context a session reached above its preamble divided
-by the calls it spent has a median of 671 and a call-weighted aggregate of 683, spread from
-335 to 1,474 with quartiles at 579 and 980. The six fixture sessions of 0023 and 0025
-aggregate to 298, so **a number taken from generated bugs in one-function files is 2.3x too
-cheap** for the work a chain is actually pointed at. The cost also moves with the ceiling —
-859 a call at 10,240 against 597 at 22,528, by session median — because a session's first
-calls carry a fixed orientation the later ones amortise. The rows are in
-[data/2026-08-24-m2max-32gb-0032-call-cost.jsonl](data/2026-08-24-m2max-32gb-0032-call-cost.jsonl).
-
-**That is what makes one flat call budget wrong at both ends.** The room above the preamble
-buys about 8 calls at a 10,240 ceiling and about 26 at 22,528, against the 30 both were
-given: at the smaller ceiling no session of the seventeen reached the budget and their
-median was 9 calls, while at the larger eleven of eighteen ended on it.
-
-**So the budget follows the ceiling, at the cheapest call rather than the typical one.** It
-is the room above the preamble divided by 350 tokens — 66 calls at the shipped context, 30 at
-32,768 — and 350 is the low end of the measured range because this bound is the backstop for
-when the transcript cannot be read: sized on a typical call it would pre-empt the ceiling for
-every session whose calls come cheaper than typical, which is half of them. A ceiling with
-room for fewer than one turn's four calls is refused rather than served, on the same argument
-the preamble floor already makes. `-calls` overrides the derived number and is taken as
-given, below the floor included: a measurement the tool rounds up to what it thinks
-reasonable is not one.
-
-**Both unbounded tools are capped, each where it can be.** `BASH_MAX_OUTPUT_LENGTH` is set
-to a sixteenth of the window, so one unbounded command cannot spend a session inside a
-single permitted call. `Read` has no such setting — its own bound is two thousand lines,
-which bounds lines rather than the window — so the gate narrows the call instead: a
-`PreToolUse` hook may rewrite a tool's input, and `Read` takes a structured `limit`. How
-many of a file's lines fit in the reserve is computed from the file, not from a
-tokens-per-line guess. Measured against a 108,893-byte file in a 12,288-token window: the
-model asked for `limit: 1200` on every call — 65 KB apiece — and each came back at about
-3,230 bytes against a 3,072-byte reserve, the excess being the line numbers the harness
-adds. Unclamped, the first call would have ended the session.
-
-**A session shows its work.** `claude -p` prints its result and nothing before it, so a
-chain was minutes of silence between summaries — one measured session spent 591 s before it
-said a word, which is indistinguishable from a wedged run. A one-shot session is asked for
-`--output-format stream-json --include-partial-messages` instead and the supervisor renders
-it: a line per tool call as it happens, the model's prose a token at a time as it is
-generated, and a line for every call the gate refuses. Token by token rather than message by
-message, because at 5-10 tok/s a paragraph is a minute and a minute of nothing is
-indistinguishable from a wedged run. An interactive session is untouched, because the
-harness draws its own screen there.
-
-**Claude Code's prompt budget is the declared window minus `max(MAX_OUTPUT, 4096)`.** It
-keeps 4,096 for a reply whatever it is told to keep, so `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
-below that buys nothing back. The committed file reserves 8,192 since 2026-09-15: a
-file-sized `Write` on the node was cut at 4,096 and retried three times to the same end, so
-the prompt budget at 49,152 is 40,960, which the launcher's arithmetic follows. Bisected by padding a prompt to an exact token count — the
-server's own `/tokenize`, not a character estimate — and reading whether it was refused
-before it was sent, which costs no model time at all. Against a declared 12,288: with 1,024
-reserved the boundary falls between 3,700 and 3,900 tokens of padding on top of a
-~4,390-token preamble, putting it at 8,192; with 6,000 reserved it falls between 1,500 and
-2,500, which is 1,800 lower against the 1,904 the rule predicts.
-
-**Taking the declaration at face value is what killed the sessions this was found on.** A
-budget 3,072 tokens too generous let sessions edit four files each and then die on `Prompt
-is too long` with no handoff written. The declared window has to clear the preamble plus
-that reservation plus the reserve, or `localcode` refuses to start — which rules out the
-12,288 wall the enforcement was first measured at.
-
-**And the declaration is read off the server, not off the file.** `harness/claude-code/`
-carries one `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `-config` chooses which context is served,
-so a number written for one server is a claim about the other. `localcode` asks `/props`
-what is served, declares that less the output reservation, and overrides the variable for
-the session it starts — saying so when the two disagree. A server that will not report a
-context is refused rather than guessed at. The file's own value stands for the flow it is
-sourced into by hand.
-
-**An interrupt reaches the session, because the supervisor owns the group it is in.** A
-background session runs in a process group of its own and the supervisor forwards the
-signal to it — forwarded and not killed, so the harness's own shutdown runs and the handoff
-still lands. Relying on a shared group holds only at a terminal, where the signal goes to
-the foreground group: a chain started in the background and signalled by pid took the
-supervisor alone, and the session it was waiting on ran on against the endpoint until it
-was matched by its `--add-dir` argument and killed by hand. A session at a keyboard keeps
-the terminal's own group, which is what delivers its interrupt and what it must stay in to
-read at all. **A second interrupt kills that group**, because the reason to send one twice
-is that the first was ignored, and a supervisor that cannot be stopped is worse than a
-session that dies mid-edit. The session's clock kills the same group, and for a
-reason the group made visible: `sandbox-exec` execs the harness, so a kill by pid reaches
-the harness and not what it started, and a surviving `Bash` call or hook holds the pipe the
-supervisor is reading — measured, a one-second timeout returned after ninety-five.
-
-**A resume on a different budget says so before it runs.** What a session is budgeted
-against is whatever the server serves at the moment it starts, and a chain resumed on the
-default config took a 10,240 ceiling where its sessions before had 22,528 — two starved
-sessions ran before anybody read `session.json` by hand. The supervisor compares what it is
-about to use against what the chain's last session actually ran under, and names every bound
-that moved along with the endpoint now serving it. Narrated rather than refused: a smaller
-window is a legitimate choice and sometimes the only one the machine has, and what is wrong
-is making it in silence. The session bound is not compared, because a resume is what raises
-it and a warning that fires every time is one nobody reads. The difference goes into `chain.json`
-beside the ending as `budget_changed`, because the terminal a background chain was resumed
-from is the one place the warning cannot be read back from.
-
-**A session is told when the plan it inherited has not been landing.** It sees that
-handoff and nothing else, so a plan that has already failed twice reads exactly like one
-that has not — measured, a session concluded the sandbox was corrupting its regexes and the
-four after it inherited that as a premise and spent 2h44m without a commit. After two
-sessions that committed nothing the next one is told the count, in the appended system
-prompt beside the handoff briefing: the same words through a tool result were refused as
-injection, correctly. A fact rather than a request, which is what separates it from the
-prose measured not to work here — that asked a session to want less than it wanted, and
-this reports something the session has no other way to know. The count is read from the
-rows, so a resumed chain carries what the old plan cost, and the sessions told are recorded
-in `chain.json` as `nudged_sessions`. **Whether it works is unmeasured**: the generated
-fixture cannot reproduce a chain talking itself into a false premise, so the record is what
-a later reading rests on.
-
-**A chain stops when the repository stops moving, not when its prose repeats.** Three
-sessions in a row that leave the repository as they found it end it — three and not one,
-because a session that reads before it edits is normal, and not two because two was matched
-to the `Next` comparison's patience before any chain had been watched: on one of ten, four
-sessions were still and no pair of them was a stall. The `Next` comparison stays as the
-first test and catches an identical pair on sight; what it cannot see is the failure that
-motivated this, where eight consecutive sessions of a 25-session chain committed nothing
-while each reworded the same plan, costing about 49 minutes. Movement only judges a chain
-once that chain has moved a repository at all, so work that leaves no trace — a
-measurement, an investigation — is judged on its handoffs as before.
-
-**A session reports whether the repository moved while it ran.** Its row carries
-`repo_moved`, which is the object database's size and **every worktree's** state read
-either side of the session: a commit made in any linked worktree lands in the objects they
-share, so a chain working in a claimed one is measured even though the checkout's `HEAD`
-never moves, and a session that only read has moved nothing. The working-tree half reads
-them all because a project worked through `kit` edits in a linked worktree — reading the
-checkout's alone, a session that wrote 140 lines across two files and ended before
-committing recorded `repo_moved: false`, and two of those stopped a ten-session chain that
-was converging. The field is absent rather than
-`false` outside version control, because a chain with no repository to read has not been
-measured.
-
-**Every git the probe runs carries `--no-optional-locks`, so observing a repository does not
-write to it.** `git status --porcelain` refreshes the index stat cache, which rewrote
-`.git/index` twice a session per worktree; the flag sits on the shared helper, so the
-`status`, `count-objects`, `rev-list` and `worktree list` reads alike take no index lock and
-none can block on one another process holds.
-
-**A commit is recorded apart from movement, because they answer different questions.** The
-row also carries `repo_committed`, which is what `git rev-list --all --count` says either
-side of the session: a commit made on any branch counts, and a branch made at one that was
-already there does not. A session writing throwaway probes moves a worktree without leaving
-anything durable, so movement is the right test for whether a session did anything and the
-wrong one for whether a chain is landing work — measured, commits stopped five sessions and
-2h44m before movement did.
-
-**A chain is one invocation, and a repository holds several.** `localcode` given an
-instruction runs sessions until a handoff says `Next: none`, until two in a row plan the
-same step, or until `-sessions` runs out, and each of the three says which happened. It
-writes which it was to `chain.json` beside its rows — one of `finished`, `stalled`,
-`bound`, `timeout` or `interrupted`, the session it happened at, and the handoff to open —
-so a run whose narration went to a stream nobody kept is still readable afterwards. The
-step is read from the `**Next:**` line or from the lines under it, and a handoff carrying
-none is neither an ending a session may take nor a step a later one can repeat. The words
-that end a chain are `none`, `nothing` and `done`; `no` ends one only with a qualifier
-after it, because the step is read up to its first punctuation and `No, the tests still
-fail` reduces to the same word as `none`.
-Starting clean is the default, `-continue` takes the newest chain, `-resume` takes one by
-id, `-fork` starts a new one from what another knew, and `localcode sessions` lists them
-with how each one ended.
-One handoff per repository was wrong: a second instruction in the same checkout would have
-resumed the first and then overwritten what it knew.
-
 ## A chain's clock is its model calls, and half its ingest is preamble
+
+*Measured through the sessions localcode ran until 0072. The figures stand; the code behind them is gone.*
 
 `localcode account [id]` reports what one chain cost, off files the run already left:
 `sessions.jsonl` for the wall clock, each session's `session.json` for the budget it ran
@@ -2721,6 +2400,8 @@ MTP head was adopted for; read as an absolute rate each figure carries the harne
 time around the call and is the slower for it.
 
 ## The two-tier split, measured
+
+*Measured through the sessions localcode ran until 0072. The figures stand; the code behind them is gone.*
 
 A local builder took a real feature from a frontier-drafted doc and shipped a reviewable
 branch using `kit` unchanged. **Nothing in the protocol needed changing for a 27B model to
@@ -2768,6 +2449,8 @@ from outside asks for it to be committed, which leaves a record of what was show
 vision's named exception used in full — planning leaves the machine, grinding does not.
 
 ## What the local tier finishes unattended
+
+*Measured through the sessions localcode ran until 0072. The figures stand; the code behind them is gone.*
 
 Drawn from the per-task record rather than from judgement: every tier-1 fixture at the
 settled config — thinking off, model-card sampling, llama.cpp — and 0010's 60 agent-loop

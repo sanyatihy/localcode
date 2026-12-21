@@ -2,20 +2,16 @@
 // standing in. It is the only thing here meant to be installed rather than run from this
 // checkout, which is why it carries that checkout's path instead of looking for one.
 //
-// It writes nothing to the repository it runs in. The tool set and the pre-approval come
-// from 0008, and the session's own state goes to a directory of its own, so a visited
-// repository ends a session with exactly the files the work changed.
+// It serves the model and opens a harness on it. It runs no session of its own, and writes
+// nothing to the repository it is run in or to any harness's settings.
 //
 // Exit codes are the contract:
 //
-//	0  the chain finished the instruction, the session exited cleanly, or the subcommand
-//	   answered yes
-//	1  the chain stopped without finishing — its bound, a stall, its clock or a Ctrl-C —
-//	   or the session exited non-zero, or the subcommand answered no
-//	2  the command could not be carried out (no checkout, no server, bad flags, a window
-//	   too small to work in)
+//	0  the subcommand answered yes
+//	1  the subcommand answered no
+//	2  the command could not be carried out (no checkout, no server, bad flags)
 //
-// A chain that stops on 1 has left a handoff and names it, so `-resume` carries it on.
+// A harness's own exit code is passed through as it is.
 package main
 
 import (
@@ -34,13 +30,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/sanyatihy/localcode/internal/build"
-	"github.com/sanyatihy/localcode/internal/chain"
 	"github.com/sanyatihy/localcode/internal/harness"
 )
 
@@ -49,145 +43,31 @@ import (
 // belongs to picks the wrong one as soon as there are two.
 var checkout = ""
 
-const usage = `localcode — drive the local model in this repository
+const usage = `localcode — serve the local model, and open a coding harness on it
 
 usage:
-  localcode [flags] [prompt]   run the agent here
-  localcode <harness> [args]   start the model if it is down and open a harness on it: %s
-  localcode serve              start the server the endpoint is served by
-  localcode stop               stop it, waiting for the memory back
-  localcode status             what is being served, if anything
-  localcode sessions           the chains this repository has run
-  localcode account [id]       what one chain cost: minutes, tokens, its rates
-  localcode hook <name>        run one of this binary's own session hooks
+  localcode [flags] <harness> [args]   start the model if it is down and open a harness on
+                                       it: %s. args are the harness's own
+  localcode [flags] serve              start the model and keep it in this terminal
+  localcode stop                       stop it, waiting for the memory back
+  localcode status                     what is being served, if anything
   localcode --help
 
-flags:
-  -checkout dir      the localcode checkout to read configuration from
-  -harness name      which agent to run the sessions in (%s)
-  -endpoint url      the server to use (default ~/.config/localcode/endpoint, else
-                     http://127.0.0.1:8081)
+flags, before the command:
+  -sandbox           confine a harness: writes to this project, network to loopback
+  -net               let a sandboxed harness reach the network
+  -no-search         give a harness no web search; it otherwise uses Exa, a third party
   -config file       the serving config to start (default SERVE_CONFIG in
                      ~/.config/localcode/localcode.env, else config/agent.env)
+  -endpoint url      the server to use (default ~/.config/localcode/endpoint, else
+                     http://127.0.0.1:8081)
   -no-serve          refuse if no server is running, rather than starting one
-  -sandbox           confine a harness: writes to this project, network to loopback
-  -no-search         give a harness no web search; it otherwise uses Exa, a third party
-  -net               allow outbound network for this session (loopback only by default)
-  -ceiling pct       lower the ceiling below what the reserve already allows
-  -calls n           override the tool-call budget the ceiling implies
-  -sessions n        how many sessions one instruction may take
-  -session-timeout d how long one session may run before it is stopped
-  -continue          carry on this repository's most recent chain
-  -resume id         carry on the chain with this id
-  -fork id           start a chain from what that chain knew
-  -jsonl file        append the account subcommand's report to this results file too
+  -checkout dir      the localcode checkout to read configuration from
   -version           print which build this is
 `
 
-func main() {
-	fs := flag.NewFlagSet("localcode", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, harness.OpenNames(), harness.Names()) }
-	checkoutFlag := fs.String("checkout", "", "the localcode checkout to read configuration from")
-	agentName := fs.String("harness", harness.DefaultAgent, "which agent to run the sessions in")
-	endpoint := fs.String("endpoint", "", "the server to use")
-	config := fs.String("config", "", "the serving config to start")
-	sandbox := fs.Bool("sandbox", false, "confine a harness's writes and network")
-	noSearch := fs.Bool("no-search", false, "give a harness no web search")
-	noServe := fs.Bool("no-serve", false, "refuse if no server is running")
-	net := fs.Bool("net", false, "allow outbound network for this session")
-	ceiling := fs.Int("ceiling", 100, "how much of the window a session may fill, in percent")
-	calls := fs.Int("calls", 0, "override the tool-call budget the ceiling implies")
-	// Both bounds are backstops rather than budgets: what should end a session is its
-	// ceiling and what should end a chain is the work being done. Sized so that neither
-	// binds first on real source, where a session runs 15 to 30 minutes and a chain of one
-	// instruction has taken 36 of them.
-	sessions := fs.Int("sessions", 60, "how many sessions one instruction may take")
-	timeout := fs.Duration("session-timeout", time.Hour, "how long one session may run")
-	cont := fs.Bool("continue", false, "carry on this repository's most recent chain")
-	resume := fs.String("resume", "", "carry on the chain with this id")
-	fork := fs.String("fork", "", "start a chain from what the chain with this id knew")
-	jsonl := fs.String("jsonl", "", "append what account reports to this results file as well")
-	version := fs.Bool("version", false, "print which build this is, and exit")
-	if err := fs.Parse(os.Args[1:]); err != nil {
-		os.Exit(2)
-	}
-
-	// Before the checkout, the server and the sandbox: a build that cannot say what it is
-	// has nothing to say about a repository either.
-	if *version {
-		fmt.Println(build.Version("localcode"))
-		os.Exit(0)
-	}
-
-	// Before the checkout, the server and the sandbox: every rule below turns on what kind
-	// of endpoint this is, so one nothing can classify is refused before anything runs.
-	server, from, err := resolveEndpoint(*endpoint)
-	if err == nil {
-		_, err = loopback(server)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "localcode: "+err.Error())
-		os.Exit(2)
-	}
-
-	// Whether -config was typed is asked before the machine's own default fills it in: the
-	// serving daemon refuses a config somebody asked for, not one this machine always runs.
-	configGiven := *config != ""
-	if *config, err = resolveConfig(*config); err != nil {
-		fmt.Fprintln(os.Stderr, "localcode: "+err.Error())
-		os.Exit(2)
-	}
-
-	args := fs.Args()
-	var code int
-	open := opts{checkout: *checkoutFlag, endpoint: server, config: *config, noServe: *noServe,
-		net: *net, sandbox: *sandbox, noSearch: *noSearch}
-	switch {
-	case len(args) > 0 && harness.Openable(args[0]):
-		code, err = openHarness(open, args[0], args[1:])
-	case misplaced(args):
-		code, err = 2, fmt.Errorf("%q takes nothing after it: options come first, as in `localcode %s %s`",
-			args[0], strings.Join(args[1:], " "), args[0])
-	case refusable(args):
-		code, err = 2, notACommand(args)
-	case len(args) > 0 && args[0] == "status":
-		code, err = status(os.Stdout, server, from)
-	case len(args) > 0 && args[0] == "serve":
-		code, err = serveServer(*checkoutFlag, server, *config, configGiven)
-	case len(args) > 0 && args[0] == "stop":
-		code, err = stopServer(*checkoutFlag, server)
-	case len(args) > 1 && args[0] == "hook":
-		code, err = hook(args[1])
-	case len(args) > 0 && args[0] == "sessions":
-		code, err = sessionsHere()
-	case len(args) > 0 && args[0] == "account":
-		code, err = accountHere(os.Stdout, strings.Join(args[1:], ""), *jsonl)
-	default:
-		code, err = run(opts{
-			harness:  *agentName,
-			checkout: *checkoutFlag,
-			endpoint: server,
-			config:   *config,
-			noServe:  *noServe,
-			net:      *net,
-			ceiling:  *ceiling,
-			calls:    *calls,
-			sessions: *sessions,
-			timeout:  *timeout,
-			cont:     *cont,
-			resume:   *resume,
-			fork:     *fork,
-			args:     args,
-		})
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "localcode: "+err.Error())
-	}
-	os.Exit(code)
-}
-
+// opts is what the flags settled, for the commands that open something.
 type opts struct {
-	harness  string
 	checkout string
 	endpoint string
 	config   string
@@ -195,223 +75,132 @@ type opts struct {
 	net      bool
 	sandbox  bool
 	noSearch bool
-	ceiling  int
-	calls    int
-	sessions int
-	timeout  time.Duration
-	cont     bool
-	resume   string
-	fork     string
-	args     []string
 }
 
-func run(o opts) (int, error) {
-	// Before the server, because a bound below one runs no session at all: the loop skips
-	// its body and records a chain that stopped at its bound one session before it began.
-	// Finding that out by starting a model costs twenty seconds and most of the machine.
-	if o.sessions < 1 {
-		return 2, fmt.Errorf("-sessions is %d: a bound below one runs nothing", o.sessions)
+func main() {
+	code, err := run(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "localcode: "+err.Error())
 	}
-	lo, err := loopback(o.endpoint)
+	os.Exit(code)
+}
+
+func run(argv []string) (int, error) {
+	if err := retired(argv); err != nil {
+		return 2, err
+	}
+	fs := flag.NewFlagSet("localcode", flag.ContinueOnError)
+	var o opts
+	fs.StringVar(&o.checkout, "checkout", "", "the localcode checkout to read configuration from")
+	endpoint := fs.String("endpoint", "", "the server to use")
+	config := fs.String("config", "", "the serving config to start")
+	fs.BoolVar(&o.sandbox, "sandbox", false, "confine a harness's writes and network")
+	fs.BoolVar(&o.net, "net", false, "let a sandboxed harness reach the network")
+	fs.BoolVar(&o.noSearch, "no-search", false, "give a harness no web search")
+	fs.BoolVar(&o.noServe, "no-serve", false, "refuse if no server is running")
+	version := fs.Bool("version", false, "print which build this is, and exit")
+	// Its own printing off: it follows one line of error with every flag it knows.
+	fs.SetOutput(io.Discard)
+	help := func() { fmt.Fprintf(os.Stderr, usage, harness.OpenNames()) }
+	if err := fs.Parse(argv); errors.Is(err, flag.ErrHelp) {
+		help()
+		return 0, nil
+	} else if err != nil {
+		return 2, fmt.Errorf("%w: `localcode -h` lists what there is", err)
+	}
+	if *version {
+		fmt.Println(build.Version("localcode"))
+		return 0, nil
+	}
+
+	// Before the checkout, the server and the sandbox: every rule below turns on what kind
+	// of endpoint this is, so one nothing can classify is refused before anything runs.
+	server, from, err := resolveEndpoint(*endpoint)
 	if err != nil {
 		return 2, err
 	}
-	root, err := resolveCheckout(o.checkout)
-	if err != nil {
+	if _, err := loopback(server); err != nil {
 		return 2, err
 	}
-	if err := ensureServer(root, o.endpoint, o.config, o.noServe, lo); err != nil {
+	o.endpoint = server
+	if o.config, err = resolveConfig(*config); err != nil {
 		return 2, err
 	}
 
-	// A model on another machine is reached through this one's loopback, because the
-	// sandbox cannot admit it directly: seatbelt takes no host but `*` or `localhost` in a
-	// network rule. The session is handed the address every config already names, so
-	// nothing below here knows which machine answered.
-	sessionEndpoint := o.endpoint
-	if !lo {
-		proxied, stop, err := serveRemote(o.endpoint)
-		if err != nil {
-			return 2, err
+	args := fs.Args()
+	if len(args) == 0 {
+		help()
+		return 2, nil
+	}
+	if misplaced(args) {
+		return 2, fmt.Errorf("%q takes nothing after it: options come first, as in `localcode %s %s`",
+			args[0], strings.Join(args[1:], " "), args[0])
+	}
+	switch name := args[0]; {
+	case harness.Openable(name):
+		return openHarness(o, name, args[1:])
+	case name == "status":
+		return status(os.Stdout, server, from)
+	case name == "serve":
+		// Whether -config was typed, and not what the machine's own default filled in: the
+		// serving daemon refuses a config somebody asked for, not one always run here.
+		return serveServer(o.checkout, server, o.config, *config != "")
+	case name == "stop":
+		return stopServer(o.checkout, server)
+	default:
+		return 2, fmt.Errorf("%q is not a command: the commands are %s, serve, status and stop. "+
+			"An instruction goes to a harness, as in `localcode <harness> \"%s\"`",
+			name, harness.OpenNames(), strings.Join(args, " "))
+	}
+}
+
+// retiredFlags and retiredCommands belonged to the sessions localcode ran itself until 0072.
+// They are named rather than left to `flag provided but not defined`, because each was
+// typed for a reason the harness now answers.
+var retiredFlags = map[string]string{
+	"continue":        "the harness keeps its own sessions: `localcode <harness> --continue`, in its own spelling",
+	"resume":          "the harness keeps its own sessions: pass its own option after its name",
+	"fork":            "the harness keeps its own sessions: pass its own option after its name",
+	"harness":         "name the harness instead: `localcode <harness>`",
+	"sessions":        "a session is no longer cut into several: the harness compacts its own context",
+	"session-timeout": "a session is no longer cut into several: the harness compacts its own context",
+	"ceiling":         "a session has no budget: the harness compacts its own context",
+	"calls":           "a session has no budget: the harness compacts its own context",
+	"jsonl":           "there is no session account to append: the harness keeps its own",
+}
+
+var retiredCommands = map[string]string{
+	"sessions": "the harness lists its own sessions",
+	"account":  "the harness reports its own usage",
+	"hook":     "localcode installs no hooks; remove it from the settings that call it",
+}
+
+// retired refuses what 0072 removed. It reads only as far as the command, since everything
+// after a harness's name is that harness's own.
+func retired(argv []string) error {
+	for _, a := range argv {
+		if name, isFlag := strings.CutPrefix(a, "-"); isFlag {
+			name, _, _ = strings.Cut(strings.TrimPrefix(name, "-"), "=")
+			if why, gone := retiredFlags[name]; gone {
+				return fmt.Errorf("-%s is gone: %s", name, why)
+			}
+			continue
 		}
-		defer stop()
-		sessionEndpoint = proxied
+		if why, gone := retiredCommands[a]; gone {
+			return fmt.Errorf("%q is gone: %s", a, why)
+		}
+		if harness.Openable(a) {
+			return nil
+		}
 	}
-
-	// The agent runs the sessions, and everything that differs between agents is behind
-	// it: the flags, the environment, the window it is told it has, where it files what a
-	// session cost. Built before the work so a harness that cannot be configured is
-	// refused rather than discovered on the first session.
-	name := o.harness
-	if name == "" {
-		name = harness.DefaultAgent
-	}
-	agent, err := harness.NewAgent(name, root, sessionEndpoint)
-	if err != nil {
-		return 2, err
-	}
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		return 2, fmt.Errorf("no working directory: %w", err)
-	}
-
-	// The budget is derived from the window the harness is told it has, so a served config
-	// and the enforcement over it cannot disagree. Refused rather than guessed: a session
-	// started in a window nothing fits in spends a cold ingest to say `Prompt is too long`.
-	//
-	// What is served is read off the server rather than off any file, because a file
-	// carries one number and `-config` chooses which context is served. What the harness
-	// makes of it is the harness's: the reservation it keeps for a reply is its own.
-	served, modelID, err := servedContext(o.endpoint)
-	if err != nil {
-		return 2, err
-	}
-	// A server that answers only to its own model id has to be asked by that name, and only
-	// a harness that sends one needs telling.
-	if named, ok := agent.(interface{ ServedModel(id string) }); ok && modelID != "" {
-		named.ServedModel(modelID)
-	}
-	maxContext, maxOutput, err := agent.Window(served)
-	if err != nil {
-		return 2, err
-	}
-	resultCap, err := localResultCap()
-	if err != nil {
-		return 2, err
-	}
-	limits, err := chain.NewLimits(maxContext, maxOutput, o.ceiling, o.calls, resultCap)
-	if err != nil {
-		return 2, err
-	}
-
-	// Sessions are kept out of the repository being visited, which is what lets the
-	// handoff hooks run in somebody else's checkout at all.
-	state, err := repoState(cwd)
-	if err != nil {
-		return 2, err
-	}
-	chainDir, id, goal, err := selectChain(state, o)
-	if err != nil {
-		return 2, err
-	}
-
-	// Whether there is an instruction decides more than what the harness is told. A
-	// session answering one ends once; an interactive session ends every time it hands the
-	// keyboard back. Only the first can be chained, and only the first can be refused
-	// permission to stop without leaving a handoff.
-	oneShot := goal != ""
-	if err := agent.Prepare(chainDir); err != nil {
-		return 2, err
-	}
-
-	// The agent runs inside a seatbelt sandbox, which is what makes exposing an
-	// unrestricted Bash tool defensible: the boundary is the kernel's rather than the
-	// model's judgement, and it needs to know nothing about the language in the repository.
-	//
-	// Refused rather than skipped: running unsandboxed because the sandbox is missing is
-	// the one failure mode that would be silent and would matter.
-	if _, err := os.Stat(sandboxExec); err != nil {
-		return 2, fmt.Errorf("no %s: localcode runs the agent sandboxed and will not run it otherwise", sandboxExec)
-	}
-	if o.net {
-		fmt.Fprintln(os.Stderr, "network: outbound ENABLED for this session")
-	}
-	profile, err := writeSandboxProfile(state, cwd, o.net, agent.Writable())
-	if err != nil {
-		return 2, err
-	}
-
-	l := launch{
-		agent: agent, sandbox: sandboxExec, profile: profile,
-		limits: limits, briefing: sandboxBriefing(cwd), cwd: cwd,
-		endpoint: o.endpoint,
-	}
-	if oneShot {
-		// The clock is the supervisor's bound on a session nobody is watching.
-		l.timeout = o.timeout
-		return runChain(l, chainDir, id, goal, o.sessions)
-	}
-
-	// With no instruction this is a developer at a keyboard, so the session is one, what
-	// follows it is their decision rather than a loop's, and it ends when they end it —
-	// a timer that stopped a session somebody was using would be the tool's worst bug.
-	n := chain.NextSession(chainDir)
-	dir := filepath.Join(chainDir, fmt.Sprintf("%02d", n))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return 2, err
-	}
-	// No channel: a session at a keyboard is in the terminal's own foreground group, which is
-	// what delivers an interrupt to it, and there is no supervisor loop here to forward one.
-	r, err := l.session(dir, n, id, "", chain.LatestHandoff(chainDir), nil, 0)
-	if err != nil {
-		return 2, err
-	}
-	if r.Handoff > 0 {
-		narrate("\nhanded off in %s — carry on with `localcode -continue`\n",
-			filepath.Join(dir, chain.HandoffName))
-	}
-	return r.Exit, nil
+	return nil
 }
-
-// subcommands are the words this binary answers to itself. Named once, because the dispatch
-// and the refusal have to agree about what a subcommand is.
-var subcommands = []string{"account", "hook", "serve", "sessions", "status", "stop"}
-
-// hookNames are the hooks `hook` will run. Kept beside the refusal that names them; a test
-// holds them to what internal/chain actually accepts.
-var hookNames = []string{"gate", "stop"}
 
 // misplaced reports a command that takes no arguments and was given some. Flags end at the
 // first word, so `localcode serve -config other.env` parsed as `serve` and served the default,
 // saying nothing: it began downloading a model nobody had asked for.
 func misplaced(args []string) bool {
-	return len(args) > 1 && slices.Contains([]string{"serve", "status", "stop", "sessions"}, args[0])
-}
-
-// refusable reports whether what was typed is neither a command this binary has nor work
-// for the model. Two shapes are, and both are cheap to be sure about: a subcommand given
-// nothing to act on, and a single bare word that is not a subcommand.
-//
-// A list, because there is no other signal — `localcode fix the median bug` and `localcode
-// statu` differ only in that one word is a subcommand this binary nearly has. The cost
-// decides where the line falls: refusing a one-word instruction costs a retype, and running
-// a typo costs twenty seconds of model load and a chain doing something nobody asked for.
-func refusable(args []string) bool {
-	if len(args) != 1 {
-		return false // more than one word is a sentence, and no words is a session
-	}
-	if args[0] == "hook" {
-		return true // names a subcommand and gives it nothing
-	}
-	return !slices.Contains(subcommands, args[0]) && !strings.Contains(args[0], " ")
-}
-
-// notACommand says what was refused and what this binary does have. It never guesses what
-// was meant: an instruction is free text, and a driver that corrects one word of one will
-// eventually rewrite a real one.
-func notACommand(args []string) error {
-	if args[0] == "hook" {
-		return fmt.Errorf("hook needs a name: %s", strings.Join(hookNames, " or "))
-	}
-	return fmt.Errorf("%q is not a command, and one word is not an instruction: "+
-		"the commands are %s, and anything longer is work for the model",
-		args[0], strings.Join(subcommands, ", "))
-}
-
-// sessionsHere lists what this repository has been asked to do. Keyed by the repository,
-// because two checkouts of one project are the normal case here and they are not the same
-// box of work.
-func sessionsHere() (int, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return 2, fmt.Errorf("no working directory: %w", err)
-	}
-	state, err := repoState(cwd)
-	if err != nil {
-		return 2, err
-	}
-	return listChains(state, os.Stdout)
+	return len(args) > 1 && slices.Contains([]string{"serve", "status", "stop"}, args[0])
 }
 
 // resolveCheckout prefers the flag, then the stamped path. It refuses rather than
@@ -574,27 +363,6 @@ func readStatus(client *http.Client, endpoint string) (*props, error) {
 	}
 	p.ModelPath, p.ModelID = list.Data[0].ID, list.Data[0].ID
 	return &p, nil
-}
-
-// servedContext is what the endpoint says it is serving, which is the only number a
-// session can be budgeted against. The wall a session hits is the served context, and
-// `-config` moves it, so a context taken from a file is a claim about whichever server
-// that file was written for. Taking a file at face value is what killed the sessions the
-// enforcement was first measured on: a budget 3,072 tokens too generous let them edit four
-// files each and then die on `Prompt is too long` with no handoff written.
-//
-// The model id comes back with it and is empty for a server that takes any name.
-func servedContext(endpoint string) (int, string, error) {
-	p, err := readProps(endpoint)
-	if err != nil {
-		return 0, "", err
-	}
-	if p == nil || p.Settings.NCtx <= 0 {
-		return 0, "", fmt.Errorf("%s serves no context it will report, so a session cannot be "+
-			"budgeted against it: what a session may spend is derived from what is served",
-			endpoint)
-	}
-	return p.Settings.NCtx, p.ModelID, nil
 }
 
 // errNotReady separates a server that is still loading from one whose answer could not be
@@ -894,7 +662,7 @@ func serveRemote(endpoint string) (string, func(), error) {
 	return "http://" + ln.Addr().String(), func() { _ = srv.Close() }, nil
 }
 
-// repoState is where one repository's session state lives — the handoff above all. Keyed
+// repoState is where one repository's sandbox policy is written. Keyed
 // by the repository's path rather than its name, since two checkouts of one project are
 // the normal case here and they are not the same box of work.
 func repoState(repo string) (string, error) {
@@ -906,91 +674,6 @@ func repoState(repo string) (string, error) {
 	slug := filepath.Base(repo) + "-" + hex.EncodeToString(sum[:4])
 	dir := filepath.Join(base, "repos", slug)
 	return dir, os.MkdirAll(dir, 0o755)
-}
-
-// hook runs one of this binary's own session hooks. The harness spawns them, so they get
-// nothing but stdin and the environment, and the session directory carries the rest.
-//
-// Exit 2 is the harness's contract for "refuse this, and give the model what stderr said".
-// Everything else exits 0: a hook that cannot do its job must be able to stop a session
-// overrunning and must not be able to stop it working.
-func hook(name string) (int, error) {
-	v, err := chain.Hook(name, os.Stdin, os.Getenv("LOCALCODE_HANDOFF_DIR"))
-	switch {
-	case errors.Is(err, chain.ErrNoSpec):
-		return 0, nil
-	case err != nil:
-		return 0, err
-	case v.Deny:
-		fmt.Fprintln(os.Stderr, v.Reason)
-		return 2, nil
-	case v.Input != nil:
-		// The harness reads a permitted call back off stdout, and runs the tool with what
-		// it finds there.
-		body, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
-			"hookEventName":      "PreToolUse",
-			"permissionDecision": "allow",
-			"updatedInput":       v.Input,
-		}})
-		if err != nil {
-			return 0, err
-		}
-		fmt.Println(string(body))
-	}
-	return 0, nil
-}
-
-// newChain makes the directory one run of the tool keeps its sessions in, and names it.
-// Sortable and typable, because the name is what `-resume` takes and what `localcode
-// sessions` lists.
-//
-// The directory is what reserves the name: two invocations in the same second would
-// otherwise share a chain, and the second would inherit a handoff written for the first.
-func newChain(state string) (dir, id string, err error) {
-	if err := os.MkdirAll(filepath.Join(state, "chains"), 0o755); err != nil {
-		return "", "", err
-	}
-	base := time.Now().Format("20060102-150405")
-	for n := 1; n <= 100; n++ {
-		id = base
-		if n > 1 {
-			id = fmt.Sprintf("%s-%d", base, n)
-		}
-		dir = filepath.Join(state, "chains", id)
-		switch err := os.Mkdir(dir, 0o755); {
-		case err == nil:
-			return dir, id, nil
-		case !os.IsExist(err):
-			return "", "", err
-		}
-	}
-	return "", "", fmt.Errorf("could not name a new chain under %s", filepath.Join(state, "chains"))
-}
-
-// handoffBriefing is the protocol, and it travels in the system prompt because that is the
-// channel the model trusts. The same words arriving through a tool result were refused as
-// injection — correctly, which is why the gate itself only reports a state.
-func handoffBriefing(l chain.Limits, path string) string {
-	return fmt.Sprintf(
-		"This session is budgeted. It may spend %d tool calls, at most %d of them in any one "+
-			"turn, and its context may reach %d tokens of the %d it has; past the session's "+
-			"bounds every call is refused except writing the handoff. A refusal is the budget, "+
-			"not a fault to work around.\n"+
-			"Write the handoff to %s with the Write tool before you stop, in this shape:\n"+
-			"# Handoff\n"+
-			"**Box:** what you were asked to do, in one line\n"+
-			"**Files:** each path that matters, and why it does\n"+
-			"**Tried:** what you did and what came of it — the results themselves, not the "+
-			"commands that produced them\n"+
-			"**Next:** the one thing to do next, or `none` when the instruction is finished\n"+
-			"A fresh session inherits that file and nothing else. Keep it under 40 lines.\n"+
-			"A handoff you were given is what the session before you established, not a "+
-			"suggestion to check: start from its **Next** rather than re-deriving what it "+
-			"already recorded.\n"+
-			"Your room is small, so finish a few things rather than surveying many. `Edit` "+
-			"refuses a file this session has not read, so a read you do not follow with a "+
-			"change is room spent for nothing: read a file, change it, move to the next.",
-		l.Calls, l.Batch, l.Ceiling, l.Window, path)
 }
 
 // sandboxExec is macOS's own. A var so a test can substitute a pass-through: the CI that
@@ -1032,7 +715,7 @@ func writeSandboxProfile(state, cwd string, net bool, agentState []string) (stri
 	}
 	writable := []string{
 		cwd,   // the repository being worked in
-		state, // this repository's handoff and settings
+		state, // where this policy itself is written
 		os.TempDir(),
 		"/private/tmp",
 		filepath.Join(home, "Library", "Caches"), // where macOS toolchains cache
@@ -1188,7 +871,7 @@ func resolveEndpoint(flagValue string) (endpoint, from string, err error) {
 
 // localSettingsPath is this machine's own launcher settings, KEY="value" lines beside the
 // endpoint and ssh files. The repository holds defaults; what one machine runs with is its
-// state. RESULT_CAP_TOKENS and SERVE_CONFIG are the keys read.
+// state. SERVE_CONFIG is the key read.
 func localSettingsPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1217,20 +900,6 @@ func localSetting(name string) (value, path string, err error) {
 		}
 	}
 	return value, path, nil
-}
-
-// localResultCap reads RESULT_CAP_TOKENS: 0 when it is not set, which is the derived share,
-// and an error for a value that is not a count.
-func localResultCap() (int, error) {
-	value, path, err := localSetting("RESULT_CAP_TOKENS")
-	if err != nil || value == "" {
-		return 0, err
-	}
-	n, err := strconv.Atoi(value)
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("%s: RESULT_CAP_TOKENS is %q, not a count of tokens", path, value)
-	}
-	return n, nil
 }
 
 // defaultConfig is what a machine that names no config of its own serves.
