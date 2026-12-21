@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -359,5 +360,17 @@ func TestEnvFromFileAppliesTheMachinesOwnFileLast(t *testing.T) {
 	}
 	if _, output, err := declared(env); err != nil || output != 8192 {
 		t.Errorf("with no machine file the committed cap stands: got %d err %v", output, err)
+	}
+}
+
+// Tool search answers with a tool_reference part, which Qwen4's template raises on, and the
+// part stays in the conversation: one lookup ends the session.
+func TestTheCommittedFileTurnsToolSearchOff(t *testing.T) {
+	vars, err := parseEnvFile("../../harness/claude-code/claude-code.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(vars, "ENABLE_TOOL_SEARCH=false") {
+		t.Error("claude-code.env does not set ENABLE_TOOL_SEARCH=false")
 	}
 }

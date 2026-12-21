@@ -1,0 +1,25 @@
+{
+  "name": "qwen4",
+  "note": "Qwen4-35B-A3B. The toggle and both sampling sets are the model card's, which are Qwen3.8's values too; that the server returns reasoning in reasoning_content is read from a reply. reasoning_effort takes off, low, high or xhigh, and the template refuses any other level.",
+  "thinking": {
+    "mechanism": "chat_template_kwarg",
+    "key": "enable_thinking"
+  },
+  "sampling": {
+    "thinking": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20
+    },
+    "nonthinking": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "presence_penalty": 1.5
+    }
+  },
+  "reasoning": {
+    "response_field": "reasoning_content",
+    "inline_tag": "think"
+  }
+}
