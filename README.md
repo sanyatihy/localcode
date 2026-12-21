@@ -132,7 +132,7 @@ still goes where you sent it. localcode's flags come before the command.
 At a small context, give Claude Code few tools: `localcode claude --tools Bash,Edit,Read,Write`.
 Its whole set costs tens of thousands of tokens before the first word.
 
-**Web search** is on, through [Exa](https://exa.ai)'s keyless service, because a local model has
+**Web search** is on for Claude Code and Pi, through [Exa](https://exa.ai)'s keyless service, because a local model has
 none of its own. What the model searches for leaves your machine; `-no-search` turns it off.
 
 ### Configuration and sandbox
@@ -146,7 +146,8 @@ server is reused. See [serving measurements](docs/TECH.md#serving) and
 
 `-sandbox` confines a harness: writes to the project, its named sibling worktrees, temporary
 files, caches and the harness's own state, and network to loopback, which turns search off too.
-`-net` opens the network for that run. Reads exclude credential directories such as `~/.ssh`.
+`-net` opens the network for that run. Reads exclude credential directories such as `~/.ssh`, and `~/.zshrc`. It does not hide what
+your shell has exported: start localcode from a shell without keys in its environment.
 Without `-sandbox` the harness's own permissions are what hold it.
 Additional writable paths go in `~/.config/localcode/writable`, one per line.
 See [the sandbox boundary](docs/TECH.md#the-local-model-runs-in-any-repository-sandboxed).
@@ -169,13 +170,12 @@ localcode -endpoint http://mac.local:8081 claude
 ```
 
 Write that URL to `~/.config/localcode/endpoint` to make it this machine's default;
-`-endpoint` still wins, and `localcode status` reports which was used. A remote endpoint is
+`-endpoint` still wins, and `localcode status` reports which was used. A remote model is
 started and stopped from here only when `~/.config/localcode/ssh` names a login for it, one
-line of `user@host`: `localcode serve` and `localcode stop` then run that machine's own
-launcher over SSH. With no such file they refuse and name it, and the commands to run are
-`make serve` and `localcode stop` on the machine that serves. The session reaches loopback
-and, through the launcher, that endpoint, and nothing else; port 8081 on this machine must be
-free while the run lasts. Nothing authenticates, so serve only on a network you trust.
+line of `user@host`: opening a harness then starts it there when it is down, and `localcode
+start` and `localcode stop` do that alone. With no such file they refuse and name it, and the
+commands to run are `make serve` and `localcode stop` on the machine that serves.
+Nothing authenticates, so serve only on a network you trust.
 
 ### Dedicated node
 
@@ -307,7 +307,7 @@ echo 'http://10.99.0.2:8081' > ~/.config/localcode/endpoint
 echo '<user>@10.99.0.2' > ~/.config/localcode/ssh
 localcode stop      # over SSH: removes the switch, waits for the node's memory back
 localcode status    # nothing serving
-localcode serve     # puts the switch back, waits for the model to answer
+localcode start     # puts the switch back, waits for the model to answer
 ```
 
 Both run the node's own `~/.local/bin/localcode` over `ssh -o BatchMode=yes`, so the key from
