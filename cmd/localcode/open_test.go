@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,7 +44,7 @@ func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testin
 	}{
 		{"claude", []string{"ANTHROPIC_BASE_URL=", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=45056", "ANTHROPIC_MODEL=", "--disallowedTools=WebSearch", "mcp.exa.ai"}},
 		{"pi", []string{"LOCALCODE_ENDPOINT=", "LOCALCODE_CONTEXT=49152", "served.js", "--provider", "LOCALCODE_SEARCH="}},
-		{"codex", []string{"model_provider=", "/v1", "model_context_window=49152", "mcp.exa.ai"}},
+		{"codex", []string{"model_provider=", "/v1", "model_context_window=49152"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			argv, env, code := opened(t, tc.name, "exit 7", opts{}, "fix it", "--flag", "x y")
@@ -64,7 +66,7 @@ func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testin
 
 func TestSearchIsLeftOutWhenAskedAndWhenTheSandboxClosesTheNetwork(t *testing.T) {
 	passthroughSandbox(t)
-	for _, name := range []string{"claude", "pi", "codex"} {
+	for _, name := range []string{"claude", "pi"} {
 		for _, tc := range []struct {
 			label  string
 			o      opts
@@ -204,5 +206,83 @@ func TestAnInstructionIsNotTakenForACommand(t *testing.T) {
 	code, err := run([]string{"fix the failing test"})
 	if code != 2 || err == nil || !strings.Contains(err.Error(), "goes to a harness") {
 		t.Errorf("exit %d, %v; want it pointed at a harness", code, err)
+	}
+}
+
+// remoteServer is a model on another machine: the name in its endpoint is not loopback, so
+// the launcher treats it as one, and the test's own resolver never leaves this machine.
+func remoteServer(t *testing.T) (endpoint string) {
+	t.Helper()
+	port := healthy(t, http.StatusOK)
+	port = port[strings.LastIndex(port, ":"):]
+	old := http.DefaultTransport
+	http.DefaultTransport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if strings.HasPrefix(addr, "node.test:") {
+			addr = "127.0.0.1" + port
+		}
+		return new(net.Dialer).DialContext(ctx, network, addr)
+	}}
+	t.Cleanup(func() { http.DefaultTransport = old })
+	return "http://node.test" + port
+}
+
+// A harness goes to another machine's model directly. Only a sandbox, which admits nothing
+// but loopback, needs it brought here.
+func TestARemoteModelIsReachedDirectlyAndThroughLoopbackWhenConfined(t *testing.T) {
+	passthroughSandbox(t)
+	remote := remoteServer(t)
+	_, env, _ := opened(t, "pi", "", opts{endpoint: remote})
+	if !strings.Contains(env, "LOCALCODE_ENDPOINT="+remote+"\n") {
+		t.Errorf("the harness was not given %s", remote)
+	}
+	_, env, _ = opened(t, "pi", "", opts{endpoint: remote, sandbox: true})
+	if !strings.Contains(env, "LOCALCODE_ENDPOINT=http://127.0.0.1:") {
+		t.Error("a confined harness was sent off this machine, where its sandbox refuses it")
+	}
+}
+
+// Down, another machine's model is started there over ssh and nothing is started here.
+func TestOpeningAHarnessStartsAnotherMachinesModelThere(t *testing.T) {
+	root := fakeCheckout(t)
+	marker := markedScripts(t, root)
+	t.Chdir(t.TempDir())
+	remote := remoteServer(t)
+	argv := stubAgent(t, "ssh", "")
+	stubAgent(t, "pi", "")
+	_, path, err := resolveSSHDest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("me@node.test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := serverReachable
+	serverReachable = func(string) error {
+		_, err := os.Stat(argv)
+		return err
+	}
+	t.Cleanup(func() { serverReachable = old })
+
+	if code, err := openHarness(opts{checkout: root, endpoint: remote}, "pi", nil); err != nil || code != 0 {
+		t.Fatalf("exit %d: %v", code, err)
+	}
+	if got, _ := os.ReadFile(argv); !strings.HasSuffix(string(got), "me@node.test\n~/.local/bin/localcode start\n") {
+		t.Errorf("ssh was run with %q", got)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a model was started on this machine")
+	}
+	if code, err := openHarness(opts{checkout: root, endpoint: remote, configGiven: true}, "pi", nil); err == nil || code != 2 {
+		t.Errorf("-config for another machine's model: exit %d, %v; want a refusal", code, err)
+	}
+}
+
+func TestHomebrewIsFoundWhereTheShellSetNoPathForIt(t *testing.T) {
+	got := withHomebrew([]string{"A=1", "PATH=/usr/bin:/bin"})
+	if want := []string{"A=1", "PATH=/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

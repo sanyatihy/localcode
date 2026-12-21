@@ -2292,8 +2292,10 @@ it reserves. Pi takes a provider registered by `harness/pi/served.js`, loaded wi
 takes `-c` overrides, which its help calls deprecated on 0.179. A plain run of any of them is
 unchanged.
 
-**Search is Exa's keyless one, given for the session**, because a local model has none: Claude
-Code's own runs on Anthropic's side and answers empty. `-no-search` leaves it out, and so does a
+**Search is Exa's keyless one, given to Claude Code and Pi for the session**, because a local
+model has none: Claude Code's own runs on Anthropic's side and answers empty. Codex is given
+none: it listed the server and never called its tools, and a session told to went looking
+through the machine instead, printing the environment on the way. `-no-search` leaves it out, and so does a
 sandbox without `-net`.
 
 **`-sandbox` puts the harness under the policy below**, with its own state directory writable.
@@ -2301,6 +2303,26 @@ Codex confines its commands with the same mechanism and macOS refuses one sandbo
 another, so it is told to leave that to the outer one. On the node, 2026-12-21, all three wrote
 inside the project and were refused a write in the home directory, `https://example.com` and
 `~/.ssh`.
+
+**A model on another machine is started there.** With `user@host` in `~/.config/localcode/ssh`,
+opening a harness on an endpoint that is down runs `localcode start` over ssh, which starts the
+server in the background and returns when it answers. That shell reads no `~/.zprofile`, so the
+launcher adds Homebrew to the end of `PATH` itself. The serving machine picks its own config, so
+`-config` is refused. The harness talks to the endpoint directly; only `-sandbox` puts the model
+on a free loopback port. The node shares its loopback port with the tailnet through `tailscale
+serve --bg --tcp=8081 tcp://127.0.0.1:8081`, and its home network finds the port closed.
+
+**Codex is told `high` effort on Qwen4.** It sends the user's own default, and Qwen4 answers
+`medium` with HTTP 400.
+
+**A harness is not given the owner's keys.** `internal/harness/secrets.go` drops every variable
+whose name holds `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD` or `CREDENTIAL`, and any whose
+value is a URL with a login in it, unless `~/.config/localcode/pass-env` names it. The harness's
+own settings are added after. Clearing the environment is not enough for Codex: its shell
+snapshot runs `~/.zshrc` and hands the result to every command, and started from an empty
+environment it had 20 of the owner's keys back. `features.shell_snapshot=false` stops it. From a
+shell exporting 22, a command run by each of the three saw none, 2026-12-21, on Claude Code
+2.1.352 and Codex 0.177.4. A key in a file is still readable without `-sandbox`.
 
 **Flags end at the command.** `localcode serve -config x` parsed as `serve`, served the default
 and said nothing, so an argument after `serve`, `status` or `stop` is now refused.
@@ -2504,12 +2526,15 @@ all complete under it.
 **The credential roots are denied for reading**, because the working tree is a channel off
 this machine — a human pushes it — and a network the sandbox already closed is not the one
 that carries a key out. `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh` and
-`~/Library/Keychains` answer `Operation not permitted`; a repository, a cache root and
+`~/Library/Keychains` answer `Operation not permitted`, and so does `~/.zshrc`, by that name and
+by the file it links to, since that is where a shell's exported keys are written down; a repository, a cache root and
 `go version` are untouched, which is what makes the list safe to deny. The appended
-briefing names the five roots and why, for the reason it names the writable ones: a
+briefing names them and why, for the reason it names the writable ones: a
 refusal a session cannot explain becomes a session working around it. A session therefore
 cannot authenticate over ssh even under `-net`, which is the point of the list rather than
-a cost of it: a key it can read is a key it can copy into the working tree.
+a cost of it: a key it can read is a key it can copy into the working tree. What the shell exported
+is held back before any harness starts, confined or not
+([above](#localcode-opens-a-harness-and-runs-none)).
 
 **The network is loopback-only**, so a repository's source cannot leave the machine and
 `curl | sh` fetches nothing — VISION's offline property enforced rather than configured.
@@ -2522,23 +2547,18 @@ bracketed IPv6 form fails the same way. There is therefore no rule that admits o
 machine, and `*` would open the whole network, which is the property the sandbox exists to
 hold.
 
-**A model on another machine is served at `127.0.0.1:8081` by the launcher instead.** For
-the length of the run, a remote endpoint is reverse-proxied there — the address every
-committed config, provider file and harness environment already names — so the profile is
-unchanged, the session reaches loopback and nothing else, and no harness needs configuring
-for the second machine. A local server already holding that address is refused rather than
-worked around, because a session talking to it would produce a chain attributed to the
-machine that did not run it.
+**A confined session reaches a model on another machine through loopback.** The launcher
+reverse-proxies the endpoint on a free loopback port for the length of the run and hands the
+harness that address, so the profile is unchanged.
 
 **An endpoint is this machine's or another machine's, and one rule decides which.**
 `localhost`, any `127.0.0.0/8` address and `::1` are this machine; anything else is
 another. A URL that does not parse, or that names no scheme and host, is refused before
 anything runs, because everything that differs between the two cases reads that one answer.
 
-**A server on another machine is never started or stopped from the client.** A missing
-remote server is refused naming `HOST=0.0.0.0 make serve CONFIG=...` to run where the model
-is, and `localcode stop` against a remote endpoint refuses rather than killing a process
-this machine does not own. Neither refusal leaves anything running or stopped here.
+**A server on another machine is started or stopped only where a login is named for it.**
+Without `~/.config/localcode/ssh` both are refused, naming the file and the command to run
+there, and nothing is started here in its place.
 
 **`~/.config/localcode/endpoint` is this machine's default endpoint**, one URL in a file
 beside `writable`, and `-endpoint` wins over it. A file rather than a variable because the

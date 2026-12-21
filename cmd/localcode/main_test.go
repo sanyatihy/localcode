@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -389,6 +388,37 @@ func TestSandboxRefusesToReadACredentialRoot(t *testing.T) {
 		cmd.Env = append(os.Environ(), "HOME="+goHome)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("a toolchain must still run: %v: %s", err, out)
+		}
+	}
+}
+
+// The shell's startup file is where exported keys are written down, and it is as often a link
+// into a dotfiles repository as a file. Asserted against the kernel, by both names.
+func TestSandboxRefusesToReadTheShellsStartupFileOrWhatItLinksTo(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
+		t.Skip("no seatbelt on this platform")
+	}
+	home, dotfiles := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	target, link := filepath.Join(dotfiles, "zshrc"), filepath.Join(home, ".zshrc")
+	if err := os.WriteFile(target, []byte("export STAND_IN=not-a-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	beside := filepath.Join(dotfiles, "vimrc")
+	if err := os.WriteFile(beside, []byte("set nu"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{link: false, target: false, beside: true} {
+		out, err := exec.Command("/usr/bin/sandbox-exec", "-f", profile, "/bin/cat", path).CombinedOutput()
+		if got := err == nil; got != want {
+			t.Errorf("reading %s: allowed %v, want %v: %s", path, got, want, out)
 		}
 	}
 }
@@ -890,11 +920,6 @@ func TestARemoteEndpointIsServedOnThisMachinesLoopback(t *testing.T) {
 	}))
 	defer remote.Close()
 
-	// An ephemeral port, because the one a run uses is the one a real server holds.
-	old := proxyAddr
-	proxyAddr = "127.0.0.1:0"
-	t.Cleanup(func() { proxyAddr = old })
-
 	url, stop, err := serveRemote(remote.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -917,32 +942,6 @@ func TestARemoteEndpointIsServedOnThisMachinesLoopback(t *testing.T) {
 	// The other machine's own name, not this one's loopback.
 	if gotHost != strings.TrimPrefix(remote.URL, "http://") {
 		t.Errorf("the remote must be addressed by its own host, got %q", gotHost)
-	}
-}
-
-// Two servers cannot hold one port, and the second is the one that would fail silently:
-// the session would talk to whatever is already there, on this machine, and a chain
-// attributed to the other Mac would have been run here.
-func TestARemoteEndpointIsRefusedWhenTheLocalAddressIsBusy(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close() //nolint:errcheck // the listener is the fixture
-
-	old := proxyAddr
-	proxyAddr = ln.Addr().String()
-	t.Cleanup(func() { proxyAddr = old })
-
-	_, stop, err := serveRemote("http://mac.local:8081")
-	if err == nil {
-		stop()
-		t.Fatal("an address already in use must be refused")
-	}
-	for _, want := range []string{proxyAddr, "mac.local:8081", "localcode stop"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal must name %q: %v", want, err)
-		}
 	}
 }
 
@@ -1002,8 +1001,18 @@ func TestStopAndServeDriveTheNodeOverSSHOrRefuseByName(t *testing.T) {
 	const remote = "http://mac.local:8081"
 	commands := map[string]func() (int, error){
 		"stop":  func() (int, error) { return stopServer(root, remote) },
-		"serve": func() (int, error) { return serveServer(root, remote, "config/node.env", false) },
+		"start": func() (int, error) { return startServer(root, remote, "config/node.env", false) },
 	}
+	reachable, down := serverReachable, serveDaemonLoaded
+	// Down until the other machine has been told to start it.
+	serverReachable = func(string) error {
+		if _, err := os.Stat(argv); err != nil {
+			return fmt.Errorf("nothing there")
+		}
+		return nil
+	}
+	serveDaemonLoaded = func() bool { return false }
+	t.Cleanup(func() { serverReachable, serveDaemonLoaded = reachable, down })
 
 	_, path, err := resolveSSHDest()
 	if err != nil {
@@ -1066,10 +1075,10 @@ func TestTheRemoteRouteRefusesWhatItCannotCarryOut(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+argv+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oldSSH, oldReach := sshBin, serverReachable
-	sshBin = stub
+	oldSSH, oldReach, oldWait := sshBin, serverReachable, remoteAnswer
+	sshBin, remoteAnswer = stub, time.Millisecond
 	serverReachable = func(string) error { return fmt.Errorf("nothing there") }
-	t.Cleanup(func() { sshBin, serverReachable = oldSSH, oldReach })
+	t.Cleanup(func() { sshBin, serverReachable, remoteAnswer = oldSSH, oldReach, oldWait })
 
 	_, path, err := resolveSSHDest()
 	if err != nil {
@@ -1100,9 +1109,10 @@ func TestTheRemoteRouteRefusesWhatItCannotCarryOut(t *testing.T) {
 		t.Error("neither refusal may reach ssh")
 	}
 
+	// Started over there and silent from here, which is a port nobody shared.
 	err = ensureServer(root, remote, "config/agent.env", false, false)
-	if err == nil || !strings.Contains(err.Error(), "localcode serve") || strings.Contains(err.Error(), "make serve") {
-		t.Errorf("with a login named, the hint is `localcode serve` and not a second server: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "does not answer from here") {
+		t.Errorf("a model that is up and out of reach must be told apart from one that is down: %v", err)
 	}
 }
 
