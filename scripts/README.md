@@ -26,6 +26,7 @@ All run under `bash` via shebang, from the repo root, and write their rows to
 | [`memprobe.sh`](memprobe.sh) | one JSON object of the memory facts that decide whether a config is viable |
 | [`deskprobe.sh`](deskprobe.sh) | one JSON object of the compositor's state, so the desktop is judged from outside the model process |
 | [`deskverdict.py`](deskverdict.py) | the desktop rule itself, in one place because `ladder.sh` and `screen.sh` both apply it |
+| [`private.py`](private.py) | refuse a key, a home directory or a private address in a tracked file or an unpushed commit message; part of `make check` |
 | [`doclinks.py`](doclinks.py) | every relative link and heading anchor in tracked markdown resolves — `make docs` |
 | [`promptwall.sh`](promptwall.sh) | find where Claude Code refuses a prompt against the context it was declared, by padding one to an exact token count and reading whether it was sent |
 | [`claude-code-settings.sh`](claude-code-settings.sh) | generate the project-scoped settings file the editor extension reads |

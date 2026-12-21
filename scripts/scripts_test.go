@@ -620,3 +620,66 @@ func TestServedCtxReadsStatusOnlyWhereThereIsNoProps(t *testing.T) {
 		})
 	}
 }
+
+// What a public repository should not hold is refused wherever it would be published from: a
+// tracked file or the message of a commit not yet on the trunk. Each stand-in is put together
+// here, so that this file does not hold one.
+func TestPrivateRefusesWhatAPublicRepositoryShouldNotHold(t *testing.T) {
+	script, err := filepath.Abs("private.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run := func() (string, bool) {
+		cmd := exec.Command("python3", script)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err == nil
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	write("Serve on 127.0.0.1:8081 or 10.99.0.2, as `<user>@<node>`, from ~/src. Build 1.2.3.4, 8.8.8.8, /home/runner/x, 192.168.0.0/16.\n")
+	git("add", ".")
+	git("commit", "-qm", "clean")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	if out, ok := run(); !ok {
+		t.Fatalf("clean text was refused:\n%s", out)
+	}
+
+	secret := "sk-" + "ant-" + strings.Repeat("a1B2", 8)
+	for what, text := range map[string]string{
+		"a key":              secret,
+		"a home directory":   "/Users/" + "somebody/src",
+		"a private address":  "192." + "168.1.20",
+		"a private address ": "192." + "168.1.20/24",
+		"a tailnet name":     "node.tail0000." + "ts.net",
+	} {
+		write("see " + text + "\n")
+		out, ok := run()
+		if ok || !strings.Contains(out, "notes.md:1: "+strings.TrimSpace(what)) {
+			t.Errorf("%s in a file: refused %v\n%s", what, !ok, out)
+		}
+		if strings.Contains(out, text) {
+			t.Errorf("%s was printed whole", what)
+		}
+	}
+
+	write("clean again\n")
+	git("commit", "-qam", "Tried it with "+secret)
+	if out, ok := run(); ok || !strings.Contains(out, "commit ") || strings.Contains(out, secret) {
+		t.Errorf("a key in a commit message: refused %v\n%s", !ok, out)
+	}
+}
