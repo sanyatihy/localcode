@@ -1,0 +1,14 @@
+The long job behind 0072, on the node, 2026-12-21: config/node-qwen4.env, llama.cpp b13368,
+Claude Code 2.1.352 through `localcode claude -p`, thinking on. 72 Go files of 44 functions,
+653,345 bytes in all, generated from seed 20261221 with one wrong function in each.
+
+minutes                      33, exit 0
+tool calls                   Read 72, Edit 70, Bash 76, Write 1
+generated tokens             116,866
+largest prompt               197,817
+compactions (from, to, s)    (197817, 6310, 101) (197228, 6256, 133)
+fixes matching the key       70 of 70, byte for byte
+frozen files 17 and 58       untouched, and reported as frozen
+log                          72 lines, in order, exactly as asked
+files read twice / skipped   0 / 0
+swap used                    0 MB at every reading

@@ -11,8 +11,8 @@ import (
 )
 
 // The property that makes a third harness additive: this package is the only one that
-// knows which agent a chain is running. Everything above it works through the interface,
-// so adding one touches the new adapter and the factory beside it — and nothing else.
+// knows which harnesses there are. The launcher opens one by the name it was typed as, so
+// adding one touches its opener here and nothing else.
 //
 // Checked rather than asserted, because it is the kind of property a single convenient
 // line undoes: a transcript path in the driver, a flag string in a launcher, an event
@@ -20,10 +20,8 @@ import (
 //
 // The scorer's own tools are deliberately outside this: `cmd/tier2` and `cmd/report`
 // exist to compare harnesses by name, so naming them is what they are for.
-var chainPackages = []string{
+var launcherPackages = []string{
 	filepath.Join("cmd", "localcode"),
-	filepath.Join("internal", "chain"),
-	filepath.Join("internal", "transcript"),
 }
 
 // Words that belong to one harness and to nothing else: what each binary is called, the
@@ -36,7 +34,7 @@ var harnessWords = []string{
 }
 
 func TestNoPackageAboveTheAdaptersNamesAHarness(t *testing.T) {
-	for _, pkg := range chainPackages {
+	for _, pkg := range launcherPackages {
 		dir := filepath.Join("..", "..", pkg)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -49,7 +47,7 @@ func TestNoPackageAboveTheAdaptersNamesAHarness(t *testing.T) {
 			}
 			for _, word := range namesIn(t, filepath.Join(dir, name)) {
 				t.Errorf("%s names the harness %q: what differs between agents belongs behind "+
-					"harness.Agent, or a third one cannot be added without touching this file",
+					"harness.Open, or a third one cannot be added without touching this file",
 					filepath.Join(pkg, name), word)
 			}
 		}
@@ -57,8 +55,7 @@ func TestNoPackageAboveTheAdaptersNamesAHarness(t *testing.T) {
 }
 
 // namesIn is the file's code with its comments dropped. Comments are where a decision
-// says which harness it was taken against — `internal/chain` explains what a Claude Code
-// payload carries and why Pi's differs — and losing that would cost more than the check
+// says which harness it was taken against, and losing that would cost more than the check
 // buys. Printing an AST parsed without ParseComments is what drops them.
 func namesIn(t *testing.T, path string) []string {
 	t.Helper()

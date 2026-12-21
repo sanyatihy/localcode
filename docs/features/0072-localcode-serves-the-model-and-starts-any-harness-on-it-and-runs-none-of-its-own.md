@@ -1,9 +1,9 @@
 ---
 id: 0072
 title: localcode serves the model and starts any harness on it, and runs none of its own
-status: Draft
+status: Submitted
 created: 2026-12-21
-submitted:
+submitted: 2026-12-21
 needs:
 ---
 
@@ -30,6 +30,15 @@ the model if it is down and open that harness on it, unchanged.
   the harness's own configuration for that process alone, and execs it with the arguments
   untouched. Context and model id come from the running server. Nothing is written to the
   user's harness settings, so a plain `claude` keeps its subscription.
+- **A machine names its config.** `SERVE_CONFIG` in `~/.config/localcode/localcode.env` is
+  what a server started there gets when `-config` does not say, so the short command serves
+  Qwen4 on the node and the laptop's default is unchanged. 0068 no longer has to.
+- **Web search.** A local model has none: Claude Code's own runs on Anthropic's side and
+  answers empty. Each session is given Exa's keyless one, and `-no-search` leaves it out.
+  Queries leave the Mac, and the usage text says so. Rejected: SearXNG in Docker, since the
+  search sites refused this address when asked directly.
+- **Options come first.** `localcode serve -config x` served the default and said nothing. An
+  argument after a command that takes none is refused.
 - **What goes.** Chains, handoffs, budgets, the tool-call gate and its hooks, the session
   account, `-continue`, `-resume`, `-fork`, `-sessions`, `-ceiling` and `-calls`: 0022, 0023,
   0025, 0027, 0036, 0038 and 0039's outcomes. `chainrun.sh`, its fixture and `cmd/prefixlog` go with
@@ -51,14 +60,14 @@ Changed: `cmd/localcode`, `internal/chain`, `internal/transcript`, `internal/har
 
 ## Tasks
 
-- [ ] A job that outgrows the served context finishes through Claude Code's own compaction on
-      Qwen4, unattended, and TECH records what it cost
-- [ ] `localcode claude`, `localcode pi` and `localcode codex` start the model and open the
+- [x] `localcode claude`, `localcode pi` and `localcode codex` start the model and open the
       harness on it, with and without `-sandbox`, covered by tests, and each completes a task
       on the node
-- [ ] Chains, budgets, hooks and their flags are gone, a removed flag names its replacement,
+- [x] A job that outgrows the served context finishes through Claude Code's own compaction on
+      Qwen4, unattended, and TECH records what it cost
+- [x] Chains, budgets, hooks and their flags are gone, a removed flag names its replacement,
       and the scripts and packages only they used go too
-- [ ] VISION, README and TECH describe a launcher, and VISION's paragraph on the driver goes
+- [x] VISION, README and TECH describe a launcher, and VISION's paragraph on the driver goes
 
 ## Open questions
 
@@ -66,3 +75,7 @@ Changed: `cmd/localcode`, `internal/chain`, `internal/transcript`, `internal/har
       stays as an option, off by default (Design).
 
 ## Log
+- 2026-12-21 · The launch commands come before the long job: they delete nothing, and the job
+  is then run through the command it is meant to vouch for.
+- 2026-12-21 · Three things the plan did not hold were added to Design while building:
+  `SERVE_CONFIG`, web search and the refusal of misplaced options.

@@ -21,8 +21,6 @@ All run under `bash` via shebang, from the repo root, and write their rows to
 | [`batchdepth.sh`](batchdepth.sh) | score cold ingest at depth for each admissible `--ubatch-size`, at the profile's own context |
 | [`pair.sh`](pair.sh) | run a candidate and its baseline back to back on one machine state, then report the ratio; `CANDIDATE_SERVE` and `CANDIDATE_PORT` pair a runtime that is not llama.cpp |
 | [`prefixrun.sh`](prefixrun.sh) | walk one config through the prefix-cache conditions, restarting the server between them |
-| [`chainfixture.py`](chainfixture.py) | write the twenty-bug repository a chain is measured on, buggy or repaired, so two runs start identical by construction |
-| [`chainrun.sh`](chainrun.sh) | drive one instruction to completion on one serving config, and score it by the fixture's own tests |
 | [`gpulimit.sh`](gpulimit.sh) | the ceiling on what the GPU may wire, read from Metal rather than assumed — the sysctl answers 0 and 0 is not unlimited |
 | [`gpuraise.sh`](gpuraise.sh) | apply or undo a raise of that cap by one command, refusing a lowering and one the system side cannot survive, and doing nothing when that cap is already in force |
 | [`memprobe.sh`](memprobe.sh) | one JSON object of the memory facts that decide whether a config is viable |
