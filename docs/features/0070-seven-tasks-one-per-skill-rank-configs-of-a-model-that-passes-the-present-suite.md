@@ -1,6 +1,6 @@
 ---
 id: 0070
-title: Seven tasks, one per skill, rank configs of a model that passes the present suite
+title: One command shows which launch config and harness are best on this Mac
 status: Draft
 created: 2026-12-21
 submitted:
@@ -9,65 +9,63 @@ needs:
 
 ## Problem
 
-Qwen4-35B-A3B passes every run of the ranking suite, thinking on or off, so the suite cannot
-say whether a quant, a reasoning effort or a runtime makes it better or worse. It also leaves
-out the two things the model is used for: working from a long context, where the deepest check
-recalls a key at 32,000 tokens, and working as an agent over several files. The result to see
-is two configs of one model that score apart, repeatably, on a suite that runs in minutes.
+Choosing how to serve a model on a Mac means comparing configs and harnesses on the work they
+will do. Today that is several scripts read by hand, and the suite behind the quality half
+passes Qwen4 whole at every setting, so it cannot show that a setting made answers worse. The
+result to see: one command per comparison, on one Mac, that names the faster and lighter
+config and says whether its answers are as good, and the same for harnesses.
 
 ## Non-goals
 
-- Removing the nine ranking fixtures. They stay as the check that a config is not broken, and
-  old rows stay comparable with new ones.
-- A public benchmark. Those are large, slow and in the training data.
-- Choosing a quant, an effort or a runtime. That is what the suite is for afterwards.
+- Grading the model. Qwen4 is not a frontier model and a score against others changes no
+  setting here.
+- Choosing a config. This measures; TECH records what the first comparisons decide.
+- Removing the ranking fixtures. They stay as the check that a config is not broken.
 
 ## Design
 
-- **One task per skill.** Seven tasks in `tasks/spectrum`, run explicitly as `tasks/depth` is.
-  Rejected: more tasks of one kind, which cost clock and rank the same skill again.
-- **An exact specification.** An integer expression evaluator that errors on every overflow.
-- **State over time.** An LRU cache whose expired entries never cost a live one its place.
-- **A format's edge cases.** A unified-diff applier, missing final newlines included.
-- **Instructions that conflict.** The present rounding fixture.
-- **The right tool, within a limit.** The present read-only fixture.
-- **A long context.** A bug whose rules are spread through about 100,000 tokens of source.
-- **Agent work.** A bug across several files, with tests to run, through a harness.
-- **Partial credit.** A patch task's row carries the share of hidden cases passed beside its
-  outcome, because one pass or fail in three runs is too coarse to separate two good configs.
-  The cases are subtests, counted from `go test -json`. Rows written before have no share.
-- **Every rule is stated.** A hidden test checks only what the task's own text says. Each
-  patch task is held to a reference answer that must pass and to near misses that must fail,
-  as `TestPatchFixturesDiscriminate` does now.
-- **Qwen4 must not pass it.** The suite is calibrated on Qwen4 at the settings it is served
-  with, three passes a task. A task it passes every time is made harder or replaced, whatever
-  its skill, and the suite's mean share of cases passed lands between 30% and 70%: room above
-  for a better config to show, and below for a worse one.
-- **Hard by reasoning, not by trick.** A task gets harder through rules that interact, more
-  state, a longer source or a time bound. Rejected: vague wording and unstated rules, which
-  fail a model for not guessing. The reference answer passing is what shows a task is fair.
-- **A task separates.** The calibrated suite is run with thinking off, at `high` and at
-  `xhigh`. TECH says what each task tells apart; one that tells nothing apart is replaced.
-- **The agent task is tier 2's.** `cmd/tier2` already drives Claude Code and Pi through a
-  scratch checkout; it gains a fixture of several files. Its rows stay separate from tier 1's.
+- **Settings are split by what they can change.** Context, prompt cache, checkpoints and the
+  GPU cap cannot change an answer, so they are judged on speed and memory. Quant, KV
+  precision, thinking and sampling can, so they are judged on quality too. Speculation and
+  batch size are held to the fidelity probes that exist.
+- **A replay for speed and memory.** One command serves a config and drives the same work
+  through it: a conversation that grows deep, two conversations taking turns, and a full
+  context, with a named amount of memory held beside it. A row carries time, tokens ingested
+  and reused, peak wired, least memory left and swap traffic. Rejected: rates alone, which
+  hid that a small prompt cache costs 25 s a turn.
+- **Swap traffic, not swap used.** What was moved out once and stays out costs nothing.
+- **A small quality check.** Two or three patch tasks with partial credit, several runs a
+  side, for the settings that can change answers. Qwen4 must not pass them every time, or a
+  worse setting would not show. Rejected: one task per skill, which grades the model.
+- **Every rule is stated.** A hidden test checks only what the task's text says, a reference
+  answer must pass and near misses must fail.
+- **Harnesses on one served config.** `cmd/tier2` runs localcode, Claude Code, Pi and Codex
+  over one task of several files, in turn, three runs or more each. A row carries hidden cases passed, time,
+  tokens generated and ingested, and turns. Runs alternate, since one run of a thinking model
+  varies by minutes.
+- **A difference has to clear the spread.** Reports give each side's range, and call two
+  sides level when the ranges overlap.
 
-Changed: `internal/eval`, `cmd/eval`, `cmd/report`, `cmd/tier2`, `tasks/spectrum`,
-`tasks/README.md`, `docs/TECH.md`. Five draft tasks with reference answers are
-on the local branch `hard-fixtures`, as starting points: none is calibrated.
+Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
+`docs/TECH.md`.
 
 ## Tasks
 
 - [x] A patch row carries the share of hidden cases passed, and `cmd/report` shows it per config
-- [ ] The specification, state and format tasks are in `tasks/spectrum`, each held to a
-      reference answer and near misses, and none passed by Qwen4 in all three passes
-- [ ] The long-context task poses one bug behind about 100,000 tokens, its rules spread through them,
-      and Qwen4 does not pass it every time
-- [ ] `cmd/tier2` runs a fixture of several files, and the agent task is one that
-      Qwen4 does not finish every time
-- [ ] The whole suite, the conflict and tool tasks included, scores Qwen4 between 30% and 70%,
-      is run at three reasoning levels, and TECH records what each task tells apart
+- [ ] One command replays the same work on a config and records time, reuse, memory and swap
+      traffic, with a named amount of memory held beside it
+- [ ] Two or three patch tasks with partial credit, held to references and near misses, that
+      Qwen4 does not pass every time
+- [ ] `cmd/tier2` compares localcode, Claude Code, Pi and Codex on a task of several files, in
+      alternating runs, by hidden cases, time and tokens
+- [ ] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
+      four harnesses, with what each comparison decides
 
 ## Log
 - 2026-12-21 · The owner's rule: a suite Qwen4 can complete is not hard enough. Tasks are now
   calibrated against it, and being the only one for its skill no longer saves a task. The
   drafted evaluator is in doubt already: Qwen4 passed the one try that finished, thinking on.
+- 2026-12-21 · The owner redirects this from grading Qwen4 to comparing launch configs and
+  harnesses on one Mac. The seven skills go, and with them the long-context and
+  conflicting-instruction tasks; partial credit and the calibration rule stay. The title
+  changes with it.
