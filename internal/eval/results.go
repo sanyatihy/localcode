@@ -68,10 +68,16 @@ type Row struct {
 	// than averaged in with the rest.
 	Forced bool `json:"forced,omitempty"`
 
-	TaskID      string  `json:"task_id"`
-	Kind        string  `json:"kind"`
-	Outcome     Outcome `json:"outcome"`
-	Detail      string  `json:"detail,omitempty"`
+	TaskID  string  `json:"task_id"`
+	Kind    string  `json:"kind"`
+	Outcome Outcome `json:"outcome"`
+	Detail  string  `json:"detail,omitempty"`
+
+	// CasesPassed of Cases is a patch task's partial credit. Both are absent on a task that
+	// gives none, which is every row written before 0070.
+	CasesPassed int `json:"cases_passed,omitempty"`
+	Cases       int `json:"cases,omitempty"`
+
 	FreeGB      float64 `json:"free_gb"`
 	SwapDeltaMB float64 `json:"swap_delta_mb"`
 	MemMeasured bool    `json:"mem_measured"`
@@ -188,6 +194,8 @@ func NewRow(cfg string, repeat int, thinking, effort string, s Sampling, props S
 		Kind:             kind,
 		Outcome:          res.Outcome,
 		Detail:           res.Detail,
+		CasesPassed:      res.CasesPassed,
+		Cases:            res.Cases,
 		FreeGB:           res.FreeGB,
 		SwapDeltaMB:      res.SwapDeltaMB,
 		MemMeasured:      res.MemMeasured,

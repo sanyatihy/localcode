@@ -328,8 +328,8 @@ func stageTest(t Tier2Task, work string) error {
 // everywhere: an import the model invented then fails against the module cache instead of
 // fetching, which is also the right answer for a fixture that needs no dependency.
 // denyNetwork is the other half, and it is macOS's — the machine VISION fixes.
-func goTest(ctx context.Context, dir string) ([]byte, error) {
-	name, args, done := denyNetwork("go", []string{"test", "./..."})
+func goTest(ctx context.Context, dir string, flags ...string) ([]byte, error) {
+	name, args, done := denyNetwork("go", append(append([]string{"test"}, flags...), "./..."))
 	defer done()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir

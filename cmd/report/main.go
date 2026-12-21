@@ -30,6 +30,7 @@ type agg struct {
 	prompt, cached  []int
 	turns           []int
 	outcomes        map[eval.Outcome]int
+	shares          []float64 // of each run's hidden cases, on tasks that give partial credit
 
 	// A swapped run is void rather than slow, and a run that measured no memory cannot
 	// claim to be clean. Both are counted so the summary can say so instead of folding
@@ -198,6 +199,11 @@ func run(args []string, stdout, stderr *os.File) error {
 		if r.Outcome == eval.Pass {
 			a.pass++
 		}
+		// A server that failed says nothing about the answer. Every other way to miss a
+		// case is a case missed, a reply cut off at its cap included.
+		if r.Cases > 0 && r.Outcome != eval.FailServer {
+			a.shares = append(a.shares, float64(r.CasesPassed)/float64(r.Cases))
+		}
 		if valid, applies := r.ToolCallValid(); applies {
 			a.tcSeen++
 			if valid {
@@ -277,6 +283,14 @@ func run(args []string, stdout, stderr *os.File) error {
 				_, _ = fmt.Fprintf(stdout, "  %-12s %-8s %-16s %-18s %-18s %s\n",
 					th, pass, tc,
 					rangeF(a.gen), rangeI(a.completion), rangeF(a.wall))
+			}
+			if n := len(a.shares); n > 0 {
+				sum := 0.0
+				for _, s := range a.shares {
+					sum += s
+				}
+				_, _ = fmt.Fprintf(stdout, "  %-12s partial credit: %.0f%% of hidden cases, averaged over %d run(s)\n",
+					"", 100*sum/float64(n), n)
 			}
 			if a.inadmissible > 0 {
 				_, _ = fmt.Fprintf(stdout, "  %-12s NOT ADMISSIBLE: %s\n", "", a.whyExcluded)

@@ -1,7 +1,9 @@
 package eval
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +24,11 @@ type Patch struct {
 	Dir      string `json:"-"`         // fixture directory, filled in at load
 	Source   string `json:"source"`    // file the model must rewrite, e.g. broken.go.txt
 	TestFile string `json:"test_file"` // unseen test run against the answer, e.g. verify_test.go.txt
+
+	// Cases is how many subtests the unseen test runs, for a fixture that gives partial
+	// credit. Declared rather than counted from the run, because an answer that panics or
+	// hangs reports only the subtests it reached. Zero gives none.
+	Cases int `json:"cases,omitempty"`
 }
 
 var fenceRE = regexp.MustCompile("(?s)```(?:go|golang)?\\s*\n(.*?)```")
@@ -40,18 +47,25 @@ func extractCode(reply string) string {
 // Compilation failure and test failure are reported apart: one is the model
 // producing invalid Go, the other is it producing Go that is wrong.
 func runPatch(ctx context.Context, p Patch, code string) (Outcome, string) {
+	outcome, detail, _ := scorePatch(ctx, p, code)
+	return outcome, detail
+}
+
+// scorePatch is runPatch with the number of the fixture's subtests the answer passed, which
+// is zero for a fixture that declares no cases.
+func scorePatch(ctx context.Context, p Patch, code string) (Outcome, string, int) {
 	if code == "" {
-		return FailEmpty, "no code in reply"
+		return FailEmpty, "no code in reply", 0
 	}
 	work, err := os.MkdirTemp("", "localcode-patch-")
 	if err != nil {
-		return FailServer, fmt.Sprintf("tempdir: %v", err)
+		return FailServer, fmt.Sprintf("tempdir: %v", err), 0
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 
 	testSrc, err := os.ReadFile(filepath.Join(p.Dir, p.TestFile))
 	if err != nil {
-		return FailServer, fmt.Sprintf("fixture test unreadable: %v", err)
+		return FailServer, fmt.Sprintf("fixture test unreadable: %v", err), 0
 	}
 	const gomod = "module localcodepatch\n\ngo 1.26\n"
 	// Written under fixed .go names: the fixture keeps a .txt suffix to stay out of
@@ -63,7 +77,7 @@ func runPatch(ctx context.Context, p Patch, code string) (Outcome, string) {
 	}
 	for name, data := range writes {
 		if err := os.WriteFile(filepath.Join(work, name), data, 0o644); err != nil {
-			return FailServer, fmt.Sprintf("write %s: %v", name, err)
+			return FailServer, fmt.Sprintf("write %s: %v", name, err), 0
 		}
 	}
 
@@ -71,17 +85,45 @@ func runPatch(ctx context.Context, p Patch, code string) (Outcome, string) {
 	// failed answer, not a broken harness, so it is scored rather than fatal.
 	runCtx, cancel := context.WithTimeout(ctx, patchTestBudget)
 	defer cancel()
-	out, err := goTest(runCtx, work)
+	var flags []string
+	if p.Cases > 0 {
+		flags = []string{"-json"}
+	}
+	out, err := goTest(runCtx, work, flags...)
+	passed := 0
+	if p.Cases > 0 {
+		out, passed = readTestEvents(out)
+	}
 	switch {
 	case err == nil:
-		return Pass, ""
+		return Pass, "", passed
 	case runCtx.Err() != nil:
-		return FailTest, fmt.Sprintf("test run exceeded %s (likely non-terminating)", patchTestBudget)
+		return FailTest, fmt.Sprintf("test run exceeded %s (likely non-terminating)", patchTestBudget), passed
 	case isBuildFailure(out):
 		// Kept apart from a test failure: one is invalid Go, the other is Go that is wrong.
-		return FailCompile, truncate(firstUseful(string(out)), 200)
+		return FailCompile, truncate(firstUseful(string(out)), 200), 0
 	}
-	return FailTest, truncate(firstUseful(string(out)), 200)
+	return FailTest, truncate(firstUseful(string(out)), 200), passed
+}
+
+// readTestEvents turns `go test -json` back into the text the plain run prints, less the
+// lines that only say a test started, and counts the subtests that passed. A line that is
+// not an event, as a build error on stderr is not, is kept as it stands.
+func readTestEvents(events []byte) (text []byte, passed int) {
+	for _, line := range bytes.SplitAfter(events, []byte("\n")) {
+		var e struct{ Action, Test, Output string }
+		if json.Unmarshal(line, &e) != nil {
+			text = append(text, line...)
+			continue
+		}
+		if e.Action == "pass" && strings.Contains(e.Test, "/") {
+			passed++
+		}
+		if !strings.HasPrefix(e.Output, "=== ") {
+			text = append(text, e.Output...)
+		}
+	}
+	return text, passed
 }
 
 // patchTestBudget bounds one scored answer. Well above the seconds a fixture's own tests

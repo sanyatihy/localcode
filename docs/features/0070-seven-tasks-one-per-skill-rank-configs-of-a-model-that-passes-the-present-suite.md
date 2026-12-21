@@ -57,7 +57,7 @@ on the local branch `hard-fixtures`, as starting points: none is calibrated.
 
 ## Tasks
 
-- [ ] A patch row carries the share of hidden cases passed, and `cmd/report` shows it per config
+- [x] A patch row carries the share of hidden cases passed, and `cmd/report` shows it per config
 - [ ] The specification, state and format tasks are in `tasks/spectrum`, each held to a
       reference answer and near misses, and none passed by Qwen4 in all three passes
 - [ ] The long-context task poses one bug behind about 100,000 tokens, its rules spread through them,

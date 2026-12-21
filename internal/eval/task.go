@@ -94,6 +94,11 @@ type Result struct {
 	Outcome Outcome `json:"outcome"`
 	Detail  string  `json:"detail,omitempty"`
 
+	// CasesPassed of Cases is a patch task's partial credit, and Cases is zero for a task
+	// that gives none. A reply that never reached the test passed none of them.
+	CasesPassed int `json:"cases_passed,omitempty"`
+	Cases       int `json:"cases,omitempty"`
+
 	// A run whose swap grew was measuring the pager, which is void rather than slow, so
 	// it is recorded per row and flagged by the reporter rather than averaged in.
 	FreeGB      float64 `json:"free_gb"`
@@ -197,6 +202,10 @@ func (t *Task) expand() ([]Message, error) {
 // default, which for Qwen3.8 is xhigh. prof is required — how the toggle is switched and
 // where reasoning arrives are the model's properties and cannot be guessed.
 func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, effort string, prof *Profile) (Result, error) {
+	cases := 0
+	if t.Patch != nil {
+		cases = t.Patch.Cases
+	}
 	if prof == nil {
 		return Result{TaskID: t.ID, Outcome: FailServer, Detail: "no model profile"},
 			errors.New("a model profile is required: it carries the thinking mechanism and where reasoning arrives")
@@ -249,7 +258,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 			// Carry the wall clock. An over-budget run is precisely the one whose
 			// duration is the finding, and recording zero both loses it and understates
 			// every total the row is summed into.
-			return Result{TaskID: t.ID, Outcome: FailOverBudget,
+			return Result{TaskID: t.ID, Outcome: FailOverBudget, Cases: cases,
 				WallSeconds: time.Since(started).Seconds(),
 				Detail:      fmt.Sprintf("exceeded its %ds budget", budget)}, nil
 		}
@@ -265,6 +274,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	// produce. Server-reported tok/s is recorded where available and never compared
 	// across backends.
 	res := Result{
+		Cases:            cases,
 		TaskID:           t.ID,
 		FreeGB:           after.FreeGB,
 		SwapDeltaMB:      after.SwapUsedMB - before.SwapUsedMB,
@@ -319,7 +329,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	case "toolcall":
 		res.Outcome, res.Detail = checkToolCall(t.Expect, msg.ToolCalls, msg.Content)
 	case "patch":
-		res.Outcome, res.Detail = runPatch(ctx, *t.Patch, extractCode(msg.Content))
+		res.Outcome, res.Detail, res.CasesPassed = scorePatch(ctx, *t.Patch, extractCode(msg.Content))
 	case "retrieval":
 		res.Outcome, res.Detail = checkRetrieval(*t.Retrieval, msg.Content)
 	default:
