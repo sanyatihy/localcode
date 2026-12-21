@@ -34,7 +34,7 @@ build:
 # What CI runs, so it must need no server and no model weights. Go is half this repo by
 # line count; `shell` and `docs` cover most of the rest, because a bug in either does not
 # crash — it produces a wrong measurement, or points a reader at a file that moved.
-check: fmt vet lint shell docs vuln test
+check: fmt vet lint shell docs private vuln test
 
 fmt:
 	@test -z "$$(gofmt -l . | tee /dev/stderr)" || { echo "gofmt: files need formatting"; exit 1; }
@@ -90,6 +90,11 @@ vuln:
 # Offline by construction — external URLs are not fetched. See scripts/doclinks.py.
 docs:
 	@python3 scripts/doclinks.py
+
+## private: no key, home directory or private address in tracked files or unpushed messages
+# This repository is public, and what is pushed to it cannot be taken back.
+private:
+	@python3 scripts/private.py
 
 test:
 	@go test -race ./...

@@ -37,6 +37,19 @@ func TestBackendIsUnknownWhenNoKernelLibraryIsOpen(t *testing.T) {
 	}
 }
 
+func TestABackendBuiltInTheHomeDirectoryDoesNotNameTheUser(t *testing.T) {
+	for _, tc := range []struct{ path, home, want string }{
+		{"/Users/x/src/build/libggml-metal.dylib", "/Users/x", "~/src/build/libggml-metal.dylib"},
+		{"/opt/homebrew/lib/libggml-metal.so", "/Users/x", "/opt/homebrew/lib/libggml-metal.so"},
+		{"/Users/you/lib.so", "/Users/x", "/Users/you/lib.so"},
+		{"/lib.so", "", "/lib.so"},
+	} {
+		if got := underHome(tc.path, tc.home); got != tc.want {
+			t.Errorf("underHome(%q, %q) = %q, want %q", tc.path, tc.home, got, tc.want)
+		}
+	}
+}
+
 func TestPortOfReadsTheEndpointOrRefuses(t *testing.T) {
 	for _, tc := range []struct{ endpoint, want string }{
 		{"http://127.0.0.1:8081", "8081"},

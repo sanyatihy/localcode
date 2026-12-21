@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 
@@ -36,7 +37,17 @@ func resolveBackend(endpoint string) string {
 	if err != nil {
 		return build.Unknown
 	}
-	return backendFrom(string(files))
+	home, _ := os.UserHomeDir()
+	return underHome(backendFrom(string(files)), home)
+}
+
+// underHome writes a path in the user's home directory with `~`: rows are committed to a
+// public repository, and whose machine it was is not part of the measurement.
+func underHome(path, home string) string {
+	if rest, ok := strings.CutPrefix(path, home+"/"); ok && home != "" {
+		return "~/" + rest
+	}
+	return path
 }
 
 // portOf reads the port off an endpoint URL. Anything else is a caller error rather than
