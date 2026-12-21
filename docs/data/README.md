@@ -10,6 +10,9 @@ checks.
 
     <date>-<machine>-<what>.jsonl
 
+`served_backend` in the two `0058-dflash2` files held a home directory; it was shortened to `~`
+by hand on 2026-12-21, and nothing else in those rows was touched.
+
 The machine is in the filename because a measurement without it is not reusable. Nothing
 here should be compared across machines without saying so.
 

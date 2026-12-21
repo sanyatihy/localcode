@@ -386,7 +386,7 @@ func TestRootScriptsIgnoreAnInheritedPath(t *testing.T) {
 	}
 	// An interface no Mac has, so the system's ifconfig finds nothing and link.sh exits quietly.
 	machine := filepath.Join(stubs, "machine.json")
-	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.9.9.2"}`), 0o644); err != nil {
+	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.99.0.201"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(filepath.Join(in.root, installVar(t, "LIBEXEC"), "scripts/node/link.sh"))
@@ -563,7 +563,7 @@ func TestInstallGivesRootsLogsFreshFilesInADirectoryOnlyRootCanChange(t *testing
 func TestInstallReadsTheMachineFileAsTheCallerAndInstallsWhatItChecked(t *testing.T) {
 	private := func(root string) string {
 		path := filepath.Join(root, "private.json")
-		if err := os.WriteFile(path, []byte(`{"link_interface": "en0", "link_address": "10.0.0.1"}`), 0o000); err != nil {
+		if err := os.WriteFile(path, []byte(`{"link_interface": "en0", "link_address": "10.99.0.200"}`), 0o000); err != nil {
 			t.Fatal(err)
 		}
 		link := filepath.Join(root, "machine.json")
@@ -706,7 +706,7 @@ func TestRootsPythonIgnoresAnInheritedDeveloperDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine := filepath.Join(stubs, "machine.json")
-	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.9.9.2", "reserve_gb": 6}`), 0o644); err != nil {
+	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.99.0.201", "reserve_gb": 6}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	libexec := filepath.Join(in.root, installVar(t, "LIBEXEC"))
