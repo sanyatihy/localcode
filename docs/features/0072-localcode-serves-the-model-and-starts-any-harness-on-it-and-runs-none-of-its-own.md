@@ -1,9 +1,9 @@
 ---
 id: 0072
 title: localcode serves the model and starts any harness on it, and runs none of its own
-status: Draft
+status: Submitted
 created: 2026-12-21
-submitted:
+submitted: 2026-12-21
 needs:
 ---
 
