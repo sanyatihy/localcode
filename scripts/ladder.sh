@@ -77,6 +77,16 @@ DESK_BASELINE=$(desk_baseline)
 export APPARATUS APPARATUS_TOTAL APPARATUS_ANON CONDITION DESK_BASELINE
 # shellcheck disable=SC2086  # a space-separated list of ctx:kv pairs, and it must expand
 set -- $CELLS
+TOTAL_MEMORY_GB=$(total_memory_gb)
+
+# However the walk ends, it leaves neither its sampler nor its last server behind: the top
+# rung is the most memory this machine was ever asked for, and nobody is using it.
+sampler=""
+cleanup() {
+  [ -z "$sampler" ] || kill "$sampler" 2>/dev/null || true
+  stop_server || true
+}
+trap cleanup EXIT
 echo "walking $# cell(s) from $BASE: $*" >&2
 echo "apparatus before any cell: ${APPARATUS_ANON} GB anonymous (summed RSS says ${APPARATUS_TOTAL}, which overcounts shared pages)" >&2
 if [ "$DESK_BASELINE" = "not_applicable" ]; then
@@ -152,22 +162,12 @@ print(json.dumps({'condition':'$CONDITION','cell':'$name','ctx':$ctx,'kv':'$kv',
   loaded=$(memprobe_json)
 
   # One request per slot, each whose prompt genuinely occupies that slot's context. The
-  # seeds differ so no two slots send the same prefix: a server that served the second from
-  # what the first ingested would report a rung nobody paid for. Slot 1 keeps seed 11, so a
-  # one-slot machine sends exactly the prompt every earlier ladder sent.
+  # texts differ so no two slots send the same prefix: a server that served the second from
+  # what the first ingested would report a rung nobody paid for. Rows with no `fill` field
+  # were filled with sixteen repeated words, so their ingest rates are not this one's.
   slot=1
   while [ "$slot" -le "$slots" ]; do
-    python3 - "$target" "$slot" > "/tmp/ladder-fill-$slot.json" <<'PY'
-import json, random, sys
-n, slot = int(sys.argv[1]), int(sys.argv[2])
-random.seed(10 + slot)
-vocab = ["session","token","refresh","handler","request","context","buffer","index",
-         "commit","parser","value","result","config","client","server","stream"]
-body = " ".join(random.choice(vocab) for _ in range(n))
-json.dump({"messages":[{"role":"user","content":body+"\n\nReply with the single word OK."}],
-           "max_tokens":8,"temperature":0,
-           "chat_template_kwargs":{"enable_thinking":False}}, open('/dev/stdout','w'))
-PY
+    ./scripts/ladderfill.py "$ENDPOINT" "$target" "$slot" > "/tmp/ladder-fill-$slot.json"
     slot=$(( slot + 1 ))
   done
   # A detached sampler for the duration of the request. Two seconds costs a vm_stat and a
@@ -202,6 +202,7 @@ PY
   http=$(cat "/tmp/ladder-fill-http-1")
   kill "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
+  sampler=""
   filled=$(memprobe_json)
 
   # Whether the server is still there at all. The rest of the verdict is arithmetic over the
@@ -227,6 +228,16 @@ peaks=[p["wired_gb"] for p in series if p["wired_gb"] is not None]
 wired_peak=max(peaks) if peaks else None
 room=[p["wired_headroom_gb"] for p in series if p["wired_headroom_gb"] is not None]
 wired_headroom_min=min(room) if room else None
+# What the machine had left, all of it and not the GPU's share: on a Mac that does other work
+# this runs out while the wired headroom still looks healthy. Total less wired and anonymous
+# on macOS, the kernel's own MemAvailable on Linux.
+def available(p):
+    if p.get("available_gb") is not None:
+        return p["available_gb"]
+    if p["wired_gb"] is None or p["anonymous_gb"] is None:
+        return None
+    return $TOTAL_MEMORY_GB - p["wired_gb"] - p["anonymous_gb"]
+left=[a for a in map(available, series) if a is not None]
 gb=lambda v: "unknown" if v is None else "%.2f GB" % v
 
 # WindowServer's progress while the model was under load. Rates are derived from the
@@ -242,13 +253,17 @@ desktop=deskverdict.verdict(desk, "$CONDITION", $DESK_SATURATED, $DESK_STALLED,
 # clamped by what physically fits rather than by what the config wants, so it stops
 # distinguishing configs exactly when the answer matters; time to ingest a full context does
 # not. One figure per slot: what a slot was charged is what a developer on it waited for.
-rates=[]
+rates=[]; decodes=[]; prompts=[]
 for i in range(1, $slots + 1):
     try:
-        rates.append(json.load(open("/tmp/ladder-fill-resp-%d.json" % i))
-                     .get("timings", {}).get("prompt_per_second", 0))
+        reply=json.load(open("/tmp/ladder-fill-resp-%d.json" % i))
     except (OSError, ValueError):
-        rates.append(0)
+        reply={}
+    timings=reply.get("timings", {})
+    rates.append(timings.get("prompt_per_second", 0))
+    # One short reply at the depth just filled: a reading, not a decode curve.
+    decodes.append(timings.get("predicted_per_second"))
+    prompts.append((reply.get("usage") or {}).get("prompt_tokens"))
 
 # The pass rule, applied rather than implied. A slot filled only if it answered HTTP 200 with
 # a body that parses and has content in it: a 500 with an empty body is a failure the status
@@ -276,6 +291,10 @@ def slot_outcome(i):
     choices=body.get("choices") or [{}]
     if not (choices[0].get("message") or {}).get("content"):
         return "empty_reply"
+    # The server's own count, where it gives one: a prompt that came out short measured a
+    # smaller context than the rung it would be filed under.
+    if prompts[i - 1] is not None and prompts[i - 1] < 0.95 * $target:
+        return "underfilled"
     return "ok"
 
 slot_outcomes=[slot_outcome(i) for i in range(1, $slots + 1)]
@@ -290,9 +309,10 @@ print(json.dumps({
   "condition": "$CONDITION", "cell": "$name", "ctx": $ctx, "kv": "$kv",
   "slots": $slots, "per_slot_ctx": $per_slot,
   "ubatch": ${ubatch:-None}, "batch": ${batch:-None},
-  "fill_target_tokens": $target, "outcome": outcome, "http": "$http",
+  "fill": "repo-text", "fill_target_tokens": $target, "prompt_tokens": prompts[0], "outcome": outcome, "http": "$http",
   **({"slot_outcomes": slot_outcomes} if len(slot_outcomes) > 1 else {}),
   "fill_seconds": $fill_seconds, "prompt_per_second": rates[0],
+  "decode_per_second": decodes[0],
   **({"prompt_per_second_slots": rates} if len(rates) > 1 else {}),
   "before": b, "loaded": l, "filled": f,
   "swap_delta_load_mb": round(l["swap_used_mb"]-b["swap_used_mb"], 1),
@@ -302,13 +322,14 @@ print(json.dumps({
   "free_at_peak_gb": min(l["free_gb"], f["free_gb"]),
   "wired_peak_gb": (round(wired_peak, 3) if wired_peak is not None else None),
   "wired_headroom_min_gb": (round(wired_headroom_min, 3) if wired_headroom_min is not None else None),
+  "available_min_gb": (round(min(left), 3) if left else None),
   "wired_limit_gb": f["wired_limit_gb"], "wired_limit_source": f["wired_limit_source"],
   "wired_samples": len(series) - 2,
   **desktop,
 }))
-print("  -> %s  desktop=%s  peak_rss=%.2f GB  wired_peak=%s  headroom_min=%s"
+print("  -> %s  desktop=%s  peak_rss=%.2f GB  wired_peak=%s  headroom_min=%s  available_min=%s"
       % (outcome, desktop["desktop_verdict"], max(l["llama_rss_gb"], f["llama_rss_gb"]),
-         gb(wired_peak), gb(wired_headroom_min)),
+         gb(wired_peak), gb(wired_headroom_min), gb(min(left) if left else None)),
       file=sys.stderr)
 PY
 done

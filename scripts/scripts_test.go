@@ -258,6 +258,11 @@ func (s *ladderStub) handler(t *testing.T) http.HandlerFunc {
 		case strings.HasSuffix(r.URL.Path, "/props"):
 			_, _ = io.WriteString(w, `{"model_path":"/m/Qwen.gguf","total_slots":2,`+
 				`"default_generation_settings":{"n_ctx":2048}}`)
+		case strings.HasSuffix(r.URL.Path, "/tokenize"):
+			// One token a word, so the fill's size can be read back off the prompt.
+			var req struct{ Content string }
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string][]string{"tokens": strings.Fields(req.Content)})
 		default:
 			body, _ := io.ReadAll(r.Body)
 			var req struct {
@@ -287,7 +292,8 @@ func (s *ladderStub) handler(t *testing.T) http.HandlerFunc {
 				return
 			}
 			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"OK"}}],`+
-				`"timings":{"prompt_per_second":42.5}}`)
+				`"usage":{"prompt_tokens":1850},`+
+				`"timings":{"prompt_per_second":42.5,"predicted_per_second":17.5}}`)
 		}
 	}
 }
@@ -342,6 +348,16 @@ func TestLadderFillsEverySlotAtOnceAndOneFailureFailsTheRung(t *testing.T) {
 		if words := len(strings.Fields(p)); words < 1800 || words > 1900 {
 			t.Errorf("slot %d was sent %d words, want ~1,843 — one slot's share of 4,096", i+1, words)
 		}
+		distinct := map[string]bool{}
+		for _, w := range strings.Fields(p) {
+			distinct[w] = true
+		}
+		if len(distinct) < 300 {
+			t.Errorf("slot %d was filled with %d distinct words: a repeated fill never reads an n-gram table from disk", i+1, len(distinct))
+		}
+	}
+	if err := exec.Command("pgrep", "-f", proc).Run(); err == nil {
+		t.Error("the walk ended and left its server running")
 	}
 
 	rows, err := os.ReadFile(out)
@@ -353,6 +369,7 @@ func TestLadderFillsEverySlotAtOnceAndOneFailureFailsTheRung(t *testing.T) {
 		Slots        int      `json:"slots"`
 		PerSlotCtx   int      `json:"per_slot_ctx"`
 		SlotOutcomes []string `json:"slot_outcomes"`
+		Available    *float64 `json:"available_min_gb"`
 	}
 	cell := ""
 	for _, line := range strings.Split(strings.TrimSpace(string(rows)), "\n") {
@@ -368,6 +385,9 @@ func TestLadderFillsEverySlotAtOnceAndOneFailureFailsTheRung(t *testing.T) {
 	}
 	if row.Slots != 2 || row.PerSlotCtx != 2048 {
 		t.Errorf("row says %d slots at %d per slot, want 2 at 2048", row.Slots, row.PerSlotCtx)
+	}
+	if row.Available == nil {
+		t.Error("the row does not say how much memory the machine had left")
 	}
 	if row.Outcome != "http_500" {
 		t.Errorf("outcome is %q; one slot that did not fill is the whole rung's answer", row.Outcome)

@@ -14,6 +14,7 @@ All run under `bash` via shebang, from the repo root, and write their rows to
 | [`smoke.sh`](smoke.sh) | assert a running endpoint answers and round-trips a tool call — `make smoke` |
 | [`rungs.sh`](rungs.sh) | derive which contexts to ladder over from this machine, and report which of memory or time binds |
 | [`ladder.sh`](ladder.sh) | walk each **derived** rung to a genuinely full context and record what it cost |
+| [`ladderfill.py`](ladderfill.py) | the text a rung is filled with: this repository's own, cut to size by the served tokeniser |
 | [`screen.sh`](screen.sh) | judge one config admissible or not for the price of a load, instead of a full ladder cell |
 | [`batchsweep.sh`](batchsweep.sh) | walk `--ubatch-size` up from llama.cpp's default until this machine refuses, screening each cell |
 | [`batchfidelity.sh`](batchfidelity.sh) | hash fixed greedy prompts at every admissible `--ubatch-size`, and refuse the depth sweep if the batch size moves the answer |
