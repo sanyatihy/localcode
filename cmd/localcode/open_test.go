@@ -44,7 +44,7 @@ func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testin
 	}{
 		{"claude", []string{"ANTHROPIC_BASE_URL=", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=45056", "ANTHROPIC_MODEL=", "--disallowedTools=WebSearch", "mcp.exa.ai"}},
 		{"pi", []string{"LOCALCODE_ENDPOINT=", "LOCALCODE_CONTEXT=49152", "served.js", "--provider", "LOCALCODE_SEARCH="}},
-		{"codex", []string{"model_provider=", "/v1", "model_context_window=49152", "mcp.exa.ai"}},
+		{"codex", []string{"model_provider=", "/v1", "model_context_window=49152"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			argv, env, code := opened(t, tc.name, "exit 7", opts{}, "fix it", "--flag", "x y")
@@ -66,7 +66,7 @@ func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testin
 
 func TestSearchIsLeftOutWhenAskedAndWhenTheSandboxClosesTheNetwork(t *testing.T) {
 	passthroughSandbox(t)
-	for _, name := range []string{"claude", "pi", "codex"} {
+	for _, name := range []string{"claude", "pi"} {
 		for _, tc := range []struct {
 			label  string
 			o      opts

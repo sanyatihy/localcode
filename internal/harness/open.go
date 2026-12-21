@@ -139,9 +139,8 @@ func openCodex(s Session) (Opened, error) {
 		// takes low, high and xhigh. High is what it does when nothing is asked.
 		args = append(args, set("model_reasoning_effort", `"high"`)...)
 	}
-	if s.Search {
-		args = append(args, set("mcp_servers.exa", fmt.Sprintf(`{url=%s}`, strconv.Quote(SearchURL)))...)
-	}
+	// No search: on 0.177 and 0.179 a session given Exa's server never called it, and one asked
+	// to by name said its tools could not be called and went through the machine for another way.
 	if s.Briefing != "" {
 		args = append(args, set("developer_instructions", strconv.Quote(s.Briefing))...)
 	}
