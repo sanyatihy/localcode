@@ -24,19 +24,15 @@ is two configs of one model that score apart, repeatably, on a suite that runs i
 
 ## Design
 
-- **One task per skill.** Seven tasks in `tasks/spectrum`, run explicitly as `tasks/depth` is:
-
-  | skill | task |
-  |---|---|
-  | an exact specification | an integer expression evaluator that errors on every overflow |
-  | state over time | an LRU cache whose expired entries never cost a live one its place |
-  | a format's edge cases | a unified-diff applier, missing final newlines included |
-  | instructions that conflict | the present rounding fixture |
-  | the right tool, within a limit | the present read-only fixture |
-  | a long context | a bug whose rules are spread through about 100,000 tokens of source |
-  | agent work | a bug across several files, with tests to run, through a harness |
-
+- **One task per skill.** Seven tasks in `tasks/spectrum`, run explicitly as `tasks/depth` is.
   Rejected: more tasks of one kind, which cost clock and rank the same skill again.
+- **An exact specification.** An integer expression evaluator that errors on every overflow.
+- **State over time.** An LRU cache whose expired entries never cost a live one its place.
+- **A format's edge cases.** A unified-diff applier, missing final newlines included.
+- **Instructions that conflict.** The present rounding fixture.
+- **The right tool, within a limit.** The present read-only fixture.
+- **A long context.** A bug whose rules are spread through about 100,000 tokens of source.
+- **Agent work.** A bug across several files, with tests to run, through a harness.
 - **Partial credit.** A patch task's row carries the share of hidden cases passed beside its
   outcome, because one pass or fail in three runs is too coarse to separate two good configs.
   The cases are subtests, counted from `go test -json`. Rows written before have no share.
