@@ -41,6 +41,7 @@ tokens there with Docker loaded, passing the scorer, and recalling what it read 
 - [x] `config/node-qwen4.env` serves Qwen4-35B-A3B at 262,144 tokens with no swap added by a full context beside a 2 GB container
 - [x] The ladder fills with real text, records prompt size, decode and memory left, and stops its last server
 - [x] TECH records the context rungs, the prompt cache, the speed settings, recall at depth and the scorer, on the node's own rows
+- [x] Claude Code sends its tools whole, so a tool lookup no longer ends the session in HTTP 500
 
 ## Log
 

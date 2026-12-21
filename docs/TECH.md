@@ -1479,7 +1479,9 @@ Six keys planted through 99,922, 180,087 and 241,008 tokens were recalled 18 tim
 **Every harness finishes a task of several files on it**, one run each and so no ranking:
 Claude Code in 113 s, Pi 155, Codex 184, localcode 271. Two at once take turns on the one slot
 and save nothing. The model's own template takes a system message at any turn, so Claude Code
-needs no override here.
+needs no override here. It does raise on the `tool_reference` part
+Claude Code's tool search returns, so `claude-code.env` turns that search off. Claude Code's
+WebSearch runs on Anthropic's side and returns nothing against a local model; its WebFetch works.
 
 ## llama.cpp against MLX
 
