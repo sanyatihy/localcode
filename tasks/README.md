@@ -6,6 +6,8 @@ Nine fixtures, about 95 seconds a pass. This is what a serving sweep is scored o
 
 [`depth/`](depth/) is a separate suite and is deliberately not picked up by that command —
 it is a floor check against damage at depth, costs most of the clock, and ranks nothing.
+[`graded/`](graded/) is separate too, for the comparisons this suite is too easy to settle:
+see [below](#graded).
 
 ## What is here
 
@@ -41,3 +43,22 @@ permanently red for the wrong reason.
 A `tier2` block adds the one thing an agent loop needs and a single request does not: the
 name the broken file takes in a scratch checkout. What the bug *is* stays in `messages`,
 so a fixture cannot pose one problem to a harness and a different one to the model.
+
+## Graded
+
+`graded/` holds long patch tasks that give partial credit, for a setting that can change an
+answer: weights, KV precision, thinking, sampling.
+
+    go run ./cmd/eval -tasks tasks/graded -n 4 -config <label> -results results/graded.jsonl ...
+    go run ./cmd/report -results results/graded.jsonl -baseline <label>
+
+- **The model under test must not pass them every time**, or a worse setting would not show.
+  They grade a setting and never a model.
+- **A hidden test checks only what the task's own text says.** Each subtest is one rule, and
+  `cases` counts them, so an answer that crashes is charged for the ones it never reached.
+- **A long task may come in stages** (`patch.stages`): asked one after another in one
+  conversation, each graded by its own `-run` pattern of the hidden tests, the stages before it
+  included, and the first that fails ends the task. Its credit is the stages it passed, so a
+  run that goes wrong stops early. Every stage's tests must compile against the file as given.
+- `TestGradedFixturesDiscriminate` and `TestTheStagedSheetDiscriminates` hold each to a
+  correct answer in `internal/eval/testdata`, and to near misses that are one edit from it.

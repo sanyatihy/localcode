@@ -1,0 +1,24 @@
+{
+  "id": "txn-store",
+  "kind": "patch",
+  "max_tokens": 65536,
+  "timeout_seconds": 1200,
+  "patch": {
+    "source": "broken.go.txt",
+    "test_file": "verify_test.go.txt",
+    "cases": 11
+  },
+  "tier2": {
+    "answer_name": "store.go"
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a careful Go engineer. Reply with the complete corrected file in a single ```go code block. No explanation."
+    },
+    {
+      "role": "user",
+      "content": "Two open transactions see each other's commits, reads never conflict, and savepoints do not restore anything. Fix the file so that Store and Tx do everything their comments say.\n\n```go\n{{BODY}}\n```"
+    }
+  ]
+}

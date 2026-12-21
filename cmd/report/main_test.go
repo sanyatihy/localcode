@@ -295,34 +295,72 @@ func TestReportRefusesRowsNoFileNameCanAttribute(t *testing.T) {
 	}
 }
 
-// Partial credit is averaged over the runs that give it. A server error says nothing about
-// the answer and is left out; a reply cut off at its cap missed every case.
+// Partial credit is averaged by the pass. A server error says nothing about the answer and is
+// left out; a reply cut off at its cap missed every case.
 func TestReportAveragesPartialCredit(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "2026-12-21-m5max-36gb-partial.jsonl")
-	for _, r := range []eval.Row{
-		{Config: "a", Outcome: eval.Pass, CasesPassed: 10, Cases: 10},
-		{Config: "a", Outcome: eval.FailTest, CasesPassed: 5, Cases: 10},
-		{Config: "a", Outcome: eval.FailTruncated, Cases: 10},
-		{Config: "a", Outcome: eval.FailServer, Cases: 10},
-		{Config: "a", Outcome: eval.Pass, Kind: "toolcall"},
+	got := reported(t, nil,
+		eval.Row{Config: "a", Outcome: eval.Pass, CasesPassed: 10, Cases: 10},
+		eval.Row{Config: "a", Outcome: eval.FailTest, CasesPassed: 4, Cases: 10},
+		eval.Row{Config: "a", Repeat: 1, Outcome: eval.FailTruncated, Cases: 10},
+		eval.Row{Config: "a", Repeat: 1, Outcome: eval.FailServer, Cases: 10},
+		eval.Row{Config: "a", Repeat: 1, Outcome: eval.Pass, Kind: "toolcall"})
+	if want := "partial credit, % of hidden cases by the pass: 35.0 (0.0-70.0) over 3 run(s)"; !strings.Contains(got, want) {
+		t.Errorf("the report does not say %q:\n%s", want, got)
+	}
+}
+
+// Two sides are level where their passes' ranges overlap, whatever their averages, and the
+// single runs' ranges are no part of it: an easy task and a hard one always overlap.
+func TestReportCallsOverlappingSidesLevel(t *testing.T) {
+	row := func(config, harness string, rep, passed int, wall float64, out int) eval.Row {
+		r := eval.Row{Config: config, Harness: harness, Repeat: rep, Outcome: eval.FailTest,
+			CasesPassed: passed, Cases: 10, WallSeconds: wall, CompletionTokens: out, PromptTokens: 100, CachedTokens: 900}
+		if harness == "" {
+			r.PromptTokens = 1000 // a reply's own count, with what was reused in it
+		}
+		if harness == "y" || config == "y" {
+			r.PromptTokens += 200
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		name, baseline string
+		label          func(side string) (config, harness string)
+	}{
+		{"harnesses", "x", func(side string) (string, string) { return "served", side }},
+		{"configs", "x", func(side string) (string, string) { return side, "" }},
 	} {
+		var rows []eval.Row
+		for _, r := range []struct {
+			side         string
+			rep, passed  int
+			wall         float64
+			out, outHard int
+		}{{"x", 0, 9, 100, 10, 500}, {"x", 1, 7, 140, 10, 520}, {"y", 0, 8, 210, 10, 510}, {"y", 1, 6, 260, 12, 480}} {
+			config, harness := tc.label(r.side)
+			rows = append(rows, row(config, harness, r.rep, r.passed, r.wall, r.out), row(config, harness, r.rep, 1, r.wall, r.outHard))
+		}
+		got := reported(t, []string{"-baseline", tc.baseline}, rows...)
+		if want := "vs x: hidden cases level  wall ×1.96  generated level  ingested ×3.00"; strings.Count(got, want) != 1 {
+			t.Errorf("%s: the report does not say %q once:\n%s", tc.name, want, got)
+		}
+	}
+	if got := reported(t, []string{"-baseline", "x"}, row("x", "", 0, 9, 1, 1), row("y", "", 0, 1, 1, 1)); !strings.Contains(got, "hidden cases -80 points (one pass: no spread)") {
+		t.Errorf("one pass a side was read as a difference:\n%s", got)
+	}
+}
+
+func reported(t *testing.T, args []string, rows ...eval.Row) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "2026-12-21-m5max-36gb-rows.jsonl")
+	for _, r := range rows {
 		if err := eval.AppendRow(path, r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	got, err := runReport(t, append([]string{"-results", path}, args...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close() //nolint:errcheck // read back below
-	if err := run([]string{"-results", path}, out, os.Stderr); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(out.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "partial credit: 50% of hidden cases, averaged over 3 run(s)"; !strings.Contains(string(got), want) {
-		t.Errorf("the report does not say %q:\n%s", want, got)
-	}
+	return got
 }

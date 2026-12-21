@@ -36,7 +36,10 @@ config and says whether its answers are as good, and the same for harnesses.
 - **Swap traffic, not swap used.** What was moved out once and stays out costs nothing.
 - **A small quality check.** Two or three patch tasks with partial credit, several runs a
   side, for the settings that can change answers. Qwen4 must not pass them every time, or a
-  worse setting would not show. Rejected: one task per skill, which grades the model.
+  worse setting would not show. A long task may be asked in stages in one conversation, each
+  checked on its reply and the first failure ending it, so a run that goes wrong stops early
+  and its depth is the credit. Rejected: one task per skill, which grades the model; and many
+  short tasks, which need a screened pool to find ones the model passes about half the time.
 - **Every rule is stated.** A hidden test checks only what the task's text says, a reference
   answer must pass and near misses must fail.
 - **Harnesses on one served config.** `cmd/tier2` runs Claude Code, Pi and Codex
@@ -54,10 +57,12 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
 - [x] A patch row carries the share of hidden cases passed, and `cmd/report` shows it per config
 - [x] One command replays the same work on a config and records time, reuse, memory and swap
       traffic, with a named amount of memory held beside it
-- [ ] Two or three patch tasks with partial credit, held to references and near misses, that
+- [x] Two or three patch tasks with partial credit, held to references and near misses, that
       Qwen4 does not pass every time
 - [ ] `cmd/tier2` compares Claude Code, Pi and Codex on a task of several files, in
       alternating runs, by hidden cases, time and tokens
+- [ ] A Pi session's reply may take a quarter of the served context, so long thinking does not
+      end the session
 - [ ] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
       three harnesses, with what each comparison decides
 
@@ -70,3 +75,6 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
   conflicting-instruction tasks; partial credit and the calibration rule stay. The title
   changes with it.
 - 2026-12-21 · localcode leaves the harness comparison: the owner retires it as a harness.
+- 2026-12-21 · Qwen4 passed the one-shot spreadsheet task 4 times of 4, so it can show no
+  setting worse. On the owner's suggestion of long tasks that fail fast, it is now six stages
+  in one conversation, the later ones harder, and a run ends at its first failing stage.

@@ -133,6 +133,8 @@ type Result struct {
 	// is a measurement of the cap.
 	Throttled  bool `json:"throttled,omitempty"`
 	SpeedLimit int  `json:"speed_limit,omitempty"`
+
+	reply string // the answer without its reasoning, which a staged task sends back
 }
 
 func (r Result) Passed() bool { return r.Outcome == Pass }
@@ -160,6 +162,9 @@ func LoadTask(path string) (*Task, error) {
 	case "patch":
 		if t.Patch == nil {
 			return nil, fmt.Errorf("%s: patch task needs a patch block", path)
+		}
+		if len(t.Patch.Stages) > 0 && (t.Patch.Cases != 0 || t.Patch.Stages[0].Ask != "") {
+			return nil, fmt.Errorf("%s: a staged task is graded by its stages, and its first is its own message", path)
 		}
 		t.Patch.Dir = filepath.Dir(path)
 	case "retrieval":
@@ -205,6 +210,9 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	cases := 0
 	if t.Patch != nil {
 		cases = t.Patch.Cases
+	}
+	if t.Patch != nil && len(t.Patch.Stages) > 0 && prof != nil {
+		return c.runStages(ctx, t, s, thinking, effort, prof)
 	}
 	if prof == nil {
 		return Result{TaskID: t.ID, Outcome: FailServer, Detail: "no model profile"},
@@ -314,6 +322,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	// otherwise have it counted as answer text and scored as one.
 	reasoning, content := prof.ExtractReasoning(msg.ReasoningContent, msg.Content)
 	msg.Content = content
+	res.reply = content
 	res.ReasoningChars = len(reasoning)
 
 	// Before the per-kind check: a truncated reply fails those for a reason that is not
@@ -374,4 +383,50 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return strings.ToValidUTF8(s[:n], "") + "…"
+}
+
+// runStages asks a staged task's stages in one conversation and stops at the first that fails.
+// Each is an ordinary request scored on its own tests, and the task's row is their sum.
+func (c *Client) runStages(ctx context.Context, t *Task, s Sampling, thinking *bool, effort string, prof *Profile) (Result, error) {
+	stages := t.Patch.Stages
+	total := Result{TaskID: t.ID, Cases: len(stages), MemMeasured: true, DecodeMeasured: true}
+	msgs, err := t.expand()
+	if err != nil {
+		return Result{TaskID: t.ID, Outcome: FailServer, Detail: err.Error()}, err
+	}
+	var decodeSeconds float64
+	for i, stage := range stages {
+		if i > 0 {
+			msgs = append(msgs, Message{Role: "user", Content: stage.Ask})
+		}
+		one, patch := *t, *t.Patch
+		patch.Stages, patch.Cases, patch.Run = nil, 0, stage.Run
+		one.Patch, one.Messages = &patch, msgs
+		res, err := c.Run(ctx, &one, s, thinking, effort, prof)
+		total.WallSeconds += res.WallSeconds
+		total.PromptTokens += res.PromptTokens
+		total.CachedTokens += res.CachedTokens
+		total.CompletionTokens += res.CompletionTokens
+		total.ReasoningChars += res.ReasoningChars
+		total.SwapDeltaMB += res.SwapDeltaMB
+		total.FreeGB, total.PromptPerSecond, total.GenPerSecond = res.FreeGB, res.PromptPerSecond, res.GenPerSecond
+		total.MemMeasured = total.MemMeasured && res.MemMeasured
+		total.DecodeMeasured = total.DecodeMeasured && res.DecodeMeasured
+		decodeSeconds += res.DecodeSeconds
+		total.Throttled = total.Throttled || res.Throttled
+		total.SpeedLimit = max(total.SpeedLimit, res.SpeedLimit)
+		if err != nil || res.Outcome != Pass {
+			total.Outcome, total.Detail = res.Outcome, truncate(fmt.Sprintf("stage %d: %s", i+1, res.Detail), 200)
+			total.DecodeMeasured = false
+			return total, err
+		}
+		total.CasesPassed++
+		msgs = append(msgs, Message{Role: "assistant", Content: res.reply})
+	}
+	total.Outcome = Pass
+	if total.DecodeMeasured && decodeSeconds > 0 {
+		total.DecodeSeconds = decodeSeconds
+		total.DecodePerSecond = float64(total.CompletionTokens) / decodeSeconds
+	}
+	return total, nil
 }

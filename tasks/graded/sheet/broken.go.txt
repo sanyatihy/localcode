@@ -1,0 +1,201 @@
+package main
+
+import (
+	"strconv"
+	"strings"
+)
+
+// Value is what a cell holds: a number, or the error that stands in for one.
+type Value struct {
+	N   int
+	Err string
+}
+
+// The errors a value can be.
+const (
+	Syntax = "#SYNTAX" // the formula cannot be read
+	Div    = "#DIV"    // a division by zero
+	Cycle  = "#CYCLE"  // the cell's value needs the cell's own value
+)
+
+// Sheet is a set of named cells. A cell holds a formula: whole numbers, names of cells (a
+// letter, then letters and digits), + - * / with the usual precedence, going left to right,
+// and parentheses, and IF(c, x, y), which is y when c is zero and x when it is not. Spaces may
+// stand between any two of these. Division rounds toward zero. A cell that was never set, or
+// was set to "", is 0.
+//
+// A formula is evaluated from left to right and only as far as it has to be. An operator reads
+// its left side and then its right. IF reads c and then the one of x and y it is, never the
+// other. The first error met is the value, and nothing after it is read. A formula that cannot
+// be read as a whole is Syntax and reads nothing.
+type Sheet struct {
+	cells map[string]*cell
+	evals int
+}
+
+type cell struct {
+	formula string
+	known   bool
+	value   Value
+}
+
+func NewSheet() *Sheet { return &Sheet{cells: map[string]*cell{}} }
+
+// Evaluations is how many times a formula has been evaluated.
+func (s *Sheet) Evaluations() int { return s.evals }
+
+// Set gives a cell a formula.
+func (s *Sheet) Set(name, formula string) {
+	s.cells[name] = &cell{formula: formula}
+	s.forget(name)
+}
+
+func (s *Sheet) forget(name string) {
+	for other, c := range s.cells {
+		if c.known && strings.Contains(c.formula, name) {
+			c.known = false
+			s.forget(other)
+		}
+	}
+}
+
+// Get is a cell's value.
+func (s *Sheet) Get(name string) Value {
+	c := s.cells[name]
+	if c == nil {
+		return Value{}
+	}
+	if !c.known {
+		s.evals++
+		p := &parser{text: c.formula}
+		e := p.sum()
+		if p.space(); p.bad || p.at != len(p.text) {
+			c.value = Value{Err: Syntax}
+		} else {
+			c.value = e.eval(s.Get)
+		}
+		c.known = true
+	}
+	return c.value
+}
+
+// expr is a parsed formula: a number, a name, an operator with two sides, or IF with three.
+type expr struct {
+	op   byte // 'n', 'v', '+', '-', '*', '/' or '?'
+	n    int
+	name string
+	args []*expr
+}
+
+func (e *expr) eval(get func(string) Value) Value {
+	switch e.op {
+	case 'n':
+		return Value{N: e.n}
+	case 'v':
+		return get(e.name)
+	case '?':
+		c, x, y := e.args[0].eval(get), e.args[1].eval(get), e.args[2].eval(get)
+		if c.N != 0 {
+			return x
+		}
+		return y
+	}
+	a, b := e.args[0].eval(get), e.args[1].eval(get)
+	if b.Err != "" {
+		return b
+	}
+	if a.Err != "" {
+		return a
+	}
+	switch e.op {
+	case '+':
+		return Value{N: a.N + b.N}
+	case '-':
+		return Value{N: a.N - b.N}
+	case '*':
+		return Value{N: a.N * b.N}
+	}
+	if b.N == 0 {
+		return Value{Err: Div}
+	}
+	return Value{N: a.N / b.N}
+}
+
+// parser reads a formula. bad is set when it cannot.
+type parser struct {
+	text string
+	at   int
+	bad  bool
+}
+
+func (p *parser) space() {
+	for p.at < len(p.text) && p.text[p.at] == ' ' {
+		p.at++
+	}
+}
+
+func (p *parser) take(c byte) bool {
+	p.space()
+	if p.at < len(p.text) && p.text[p.at] == c {
+		p.at++
+		return true
+	}
+	return false
+}
+
+func (p *parser) sum() *expr {
+	left := p.product()
+	for {
+		switch {
+		case p.take('+'):
+			left = &expr{op: '+', args: []*expr{left, p.product()}}
+		case p.take('-'):
+			left = &expr{op: '-', args: []*expr{left, p.product()}}
+		default:
+			return left
+		}
+	}
+}
+
+func (p *parser) product() *expr {
+	left := p.atom()
+	for {
+		switch {
+		case p.take('*'):
+			left = &expr{op: '*', args: []*expr{left, p.atom()}}
+		case p.take('/'):
+			left = &expr{op: '/', args: []*expr{left, p.atom()}}
+		default:
+			return left
+		}
+	}
+}
+
+func (p *parser) atom() *expr {
+	if p.take('(') {
+		e := p.sum()
+		p.bad = !p.take(')') || p.bad
+		return e
+	}
+	p.space()
+	from := p.at
+	for p.at < len(p.text) && strings.IndexByte(" +-*/(),", p.text[p.at]) < 0 {
+		p.at++
+	}
+	word := p.text[from:p.at]
+	if word == "IF" && p.take('(') {
+		e := &expr{op: '?'}
+		for _, end := range []byte{',', ',', ')'} {
+			e.args = append(e.args, p.sum())
+			p.bad = !p.take(end) || p.bad
+		}
+		return e
+	}
+	if n, err := strconv.Atoi(word); err == nil {
+		return &expr{op: 'n', n: n}
+	}
+	if word == "" || word[0] >= '0' && word[0] <= '9' {
+		p.bad = true
+	}
+	return &expr{op: 'v', name: word}
+}

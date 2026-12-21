@@ -1,0 +1,49 @@
+{
+  "id": "sheet",
+  "kind": "patch",
+  "max_tokens": 32768,
+  "timeout_seconds": 900,
+  "patch": {
+    "source": "broken.go.txt",
+    "test_file": "verify_test.go.txt",
+    "stages": [
+      {
+        "ask": "",
+        "run": "^TestStage1$"
+      },
+      {
+        "ask": "Next, cycles. A cell whose evaluation needs its own value, straight away or through other cells, is Cycle. A name in a part of a formula that is not evaluated makes no cycle. Reply with the complete file again, in a single ```go code block.",
+        "run": "^TestStage[12]$"
+      },
+      {
+        "ask": "Next, Get evaluates no more than it must, and Evaluations counts every evaluation of a formula. A cell is evaluated when Get asks for it, or for a cell that reads it, and either it has not been evaluated since its formula was last changed, or a cell it read at its last evaluation now has another value than it had then. Those are looked at in the order they were read, each brought up to date in this same way first, and the first that differs is enough: the ones after it are not looked at. Otherwise its last value stands. Setting a cell evaluates nothing, and setting it to the formula it has already changes nothing. A cell that was never set, or was set to \"\", has no formula and is never evaluated. Evaluations counts nothing certain once a cell is Cycle. Reply with the complete file again, in a single ```go code block.",
+        "run": "^TestStage[1-3]$"
+      },
+      {
+        "ask": "Next, minus signs and comparisons. A - in front of a number, a name, a parenthesis or IF negates it and binds tighter than * and /: 2 * -3 is -6 and --4 is 4. a < b, a > b and a = b are 1 when true and 0 when not. They bind more loosely than + and -, and go left to right: 3 > 2 > 1 is 0. Each reads its left side and then its right, as the other operators do. Reply with the complete file again, in a single ```go code block.",
+        "run": "^TestStage[1-4]$"
+      },
+      {
+        "ask": "Next, SUM(x, y, ...): the sum of one or more arguments, read in order, the first error met being the value. An argument is a formula or a range. A range is two corners joined by a colon, each one capital letter from A to Z and then a row number from 1 with no leading zero, and it stands for every cell from one corner's column to the other's and from one corner's row to the other's, the corners in either order. Its cells are read row by row from the lowest row, and within a row from the lowest letter. A corner that is not one, and SUM(), are Syntax. A - may stand in front of SUM as in front of IF. Reply with the complete file again, in a single ```go code block.",
+        "run": "^TestStage[1-5]$"
+      },
+      {
+        "ask": "Last, names are no longer told apart by case: a1 and A1 are one cell, in Set, in Get and in formulas, range corners included, and IF and SUM may be written in any case. A formula is still its own text: setting a cell that holds \"B\" to \"b\" changes its formula. Reply with the complete file again, in a single ```go code block.",
+        "run": "^TestStage[1-6]$"
+      }
+    ]
+  },
+  "tier2": {
+    "answer_name": "sheet.go"
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a careful Go engineer. Reply with the complete corrected file in a single ```go code block. No explanation."
+    },
+    {
+      "role": "user",
+      "content": "The sheet reads both sides of an IF and lets the last error met win, where the first should. Fix the file so that Sheet does everything its comments say. More will be asked of it in steps after this one.\n\n```go\n{{BODY}}\n```"
+    }
+  ]
+}
