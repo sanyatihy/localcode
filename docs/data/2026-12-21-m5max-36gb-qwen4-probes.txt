@@ -1,0 +1,49 @@
+Probe output as printed, on the node, 2026-12-21, llama.cpp b13368. Every cell is
+config/node-qwen4.env with the named settings over it.
+
+== speed settings at 131,072, CACHE_RAM=0, greedy, one request a figure, cap as Metal derives it
+{"cell": "base", "decode_short": 95.4, "acc_short": 0.76, "ingest_24k": 1152, "decode_24k": 97.1, "acc_24k": 0.79}
+   wired 26.065 headroom 2.014 swap 1208.0
+{"cell": "nospec", "decode_short": 73.7, "acc_short": null, "ingest_24k": 1320, "decode_24k": 71.0, "acc_24k": null}
+   wired 25.124 headroom 2.955 swap 1200.0
+{"cell": "mtp3", "decode_short": 106.6, "acc_short": 0.69, "ingest_24k": 1204, "decode_24k": 98.3, "acc_24k": 0.69}
+   wired 26.063 headroom 2.016 swap 1184.0
+{"cell": "mtp4", "decode_short": 101.0, "acc_short": 0.6, "ingest_24k": 1193, "decode_24k": 97.8, "acc_24k": 0.65}
+   wired 26.069 headroom 2.01 swap 1047.88
+{"cell": "kvf16", "decode_short": 100.1, "acc_short": 0.74, "ingest_24k": 1255, "decode_24k": 98.7, "acc_24k": 0.84}
+   wired 27.46 headroom 0.619 swap 1047.88
+{"cell": "ub1024", "decode_short": 99.9, "acc_short": 0.76, "ingest_24k": 1317, "decode_24k": 95.2, "acc_24k": 0.79}
+   wired 26.333 headroom 1.746 swap 1039.88
+{"cell": "ub2048", "decode_short": 99.2, "acc_short": 0.76, "ingest_24k": 1375, "decode_24k": 96.7, "acc_24k": 0.79}
+   wired 26.894 headroom 1.185 swap 1031.88
+
+== prompt cache against swap: nine unrelated prompts of up to 32,000 tokens, at 131,072
+CACHE_RAM unset (8192), 32 checkpoints: swap grew 1730 MB
+cache1g depth passes: 9
+   swap 1031.88M -> 1015.88 MB  wired 26.044 anon 1.365 compressed 0.477 server rss 27.175
+(CACHE_RAM=1024, 8 checkpoints, above)
+
+== two conversations taking turns beside a container holding 2 GB; the second pass is the steady one
+262144 settle: 116s, swapped in 154 MB, out 597 MB; 4/5 turns hit
+262144 steady: 117s, swapped in 116 MB, out 107 MB; 5/5 turns hit
+   wired 28.299 compressed 2.71 swap used 1355.19
+196608 settle: 119s, swapped in 12 MB, out 0 MB; 4/5 turns hit
+196608 steady: 118s, swapped in 37 MB, out 0 MB; 5/5 turns hit
+   wired 27.159 compressed 2.452 swap used 1307.19
+262144 settle: 120s, swapped in 70 MB, out 201 MB; 4/5 turns hit
+262144 steady: 119s, swapped in 33 MB, out 48 MB; 5/5 turns hit
+   wired 28.286 compressed 2.508 swap used 1452.56
+
+== six named keys planted at 3% to 97% of a prompt, 262,144 served, the same container
+100000 tokens 99922 recalled 6/6 104s
+180000 tokens 180087 recalled 6/6 201s
+241172 tokens 241008 recalled 6/6 278s
+
+== one bug across several files, one run a harness, the same server and container
+localcode: exit 0, 271s, own tests pass
+claude: exit 0, 113s, own tests pass
+pi: exit 0, 155s, own tests pass
+codex: exit 0, 184s, own tests pass
+pi2: exit 0, 387s, own tests pass
+localcode2: exit 0, 476s, own tests pass
+Every hidden check the task's text asks for passed in all six.

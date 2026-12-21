@@ -27,6 +27,7 @@ Design arguments stay in the feature docs; this is the state of the machine.
 - [Sampling and thinking, settled](#sampling-and-thinking-settled)
 - [Reasoning effort is a four-point axis, and its default is the bad end](#reasoning-effort-is-a-four-point-axis-and-its-default-is-the-bad-end)
 - [Tool-call adherence is not a formatting problem](#tool-call-adherence-is-not-a-formatting-problem)
+- [Qwen4 on the node, logged in and shared](#qwen4-on-the-node-logged-in-and-shared)
 - [llama.cpp against MLX](#llamacpp-against-mlx)
 - [Splash, installed and staged](#splash-installed-and-staged)
 - [Speculative decoding: adoptable at the top of the context, not the bottom](#speculative-decoding-adoptable-at-the-top-of-the-context-not-the-bottom)
@@ -1430,6 +1431,54 @@ Constrained decoding is therefore not pursued: a grammar makes malformed calls i
 we have none, while it cannot fix tool choice and would cost sampling speed. The template also
 asks for an XML call form — `<function=name>` with `<parameter=key>` — so a JSON-schema
 constraint would fight it rather than help.
+
+## Qwen4 on the node, logged in and shared
+
+[`config/node-qwen4.env`](../config/node-qwen4.env) serves `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`
+on the 36 GB M5 Max with somebody logged in and Docker, Rex and agents beside it, started on
+demand. Measured 2026-12-21 on llama.cpp 1.2.0 (b13368), which has the `qwen4` architecture.
+The model is a mixture of 35B parameters with 3B active, and its 10.7 GB n-gram table is read
+from disk a row at a time (`LLAMA_ARG_LAZY_MODE`), so 22 of the file's 33 GB are resident.
+
+**Context costs little memory and little time**
+([rows](data/2026-12-21-m5max-36gb-qwen4-ladder.jsonl)), each rung filled to 90%:
+
+| context | beside it | cold ingest | prompt tok/s | decode at depth | peak wired | least left on the Mac | swap Δ |
+|---|---|---|---|---|---|---|---|
+| 131,072 | nothing | 97 s | 1,229 | 81 tok/s | 26.26 GB | 7.4 GB | 0 |
+| 262,144 | nothing | 217 s | 1,096 | 74 | 28.53 | 7.0 | 0 |
+| 196,608 | a 2 GB container | 171 s | 1,042 | 68 | 27.37 | 5.1 | 0 |
+| **262,144** | a 2 GB container | 255 s | 932 | 66 | 28.51 | 7.0 | 0 |
+
+Qwen3.8 on this machine took 690 s at 131,072, logged out. A full 262,144 peaks above the
+28.1 GB Metal derives and served there once regardless; the config asks for the raised cap,
+30,720 MiB, which `install.sh --cap-only` keeps (0071).
+
+**The prompt cache is what swaps, not the context.** At llama.cpp's defaults, 8 GiB and 32
+checkpoints, nine unrelated prompts put the Mac 1.7 GB into swap. At 1 GiB none, but a
+conversation that took turns with another lost its prefix at two of four follow-up turns and
+paid up to 25 s to read 28,000 tokens again. At 2 GiB with 8 checkpoints it kept it
+([rows](data/2026-12-21-m5max-36gb-qwen4-prefix.jsonl)). At those settings 262,144 and 196,608
+finish the same two deep conversations in 117–119 and 118 s once settled, with at most 2 MB/s
+of swap traffic at the larger, so the larger is served.
+
+**The speed settings hardly matter** ([output](data/2026-12-21-m5max-36gb-qwen4-probes.txt)).
+The draft head pays 1.3x, 71–74 to 95–97 tok/s, for 0.9 GB. Depths 2, 3 and 4 and BF16-sized KV
+all land between 95 and 107, one request each. A physical batch of 2,048 ingests 19% faster for
+0.8 GB more, and was not taken: quality and memory come before speed here.
+
+**On quality this says less.** The ranking suite passes nearly whole at either mode, so it
+shows the config is not broken and cannot rank two of them; 0070 is for that. Over four
+rounds at 131,072 to 262,144 it passed 106 of 108 runs with thinking on and 106 of 108 with it
+off ([rows](data/2026-12-21-m5max-36gb-qwen4-tier1.jsonl)); Qwen3.8 with its head passed 24 of
+27 on this machine, thinking off. Decode on the suite is 101–113 tok/s against 35. Thinking is
+on because the model card recommends it for agent work and not because a row here prefers it.
+Six keys planted through 99,922, 180,087 and 241,008 tokens were recalled 18 times of 18.
+
+**Every harness finishes a task of several files on it**, one run each and so no ranking:
+Claude Code in 113 s, Pi 155, Codex 184, localcode 271. Two at once take turns on the one slot
+and save nothing. The model's own template takes a system message at any turn, so Claude Code
+needs no override here.
 
 ## llama.cpp against MLX
 

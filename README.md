@@ -346,6 +346,20 @@ instead of 55,296.
 The node is also on Wi-Fi at `<its Wi-Fi address>`. Nothing authenticates the endpoint — serve
 only on a network you trust.
 
+### Qwen4 on a Mac that does other work
+
+A 36 GB M5 Max that is logged in and runs Docker or agents can serve
+[Qwen4-35B-A3B](config/node-qwen4.env) at 262,144 tokens on demand. The first start downloads
+about 33 GB, and it wants the raised GPU cap that `install.sh --cap-only` keeps (above):
+
+```sh
+localcode -config config/node-qwen4.env "fix the failing test"
+localcode stop                # frees about 26 GB
+```
+
+A copy of that file outside the checkout, named by its full path, is where a machine's own
+changes go.
+
 ## Checks and benchmarks
 
 From the Localcode checkout:
