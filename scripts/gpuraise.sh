@@ -36,7 +36,10 @@ RESERVE_GB="$(reserve_gb)"
 total_mb=$(( $(sysctl -n hw.memsize) / 1048576 ))
 ceiling_mb=$(( total_mb - RESERVE_GB * 1024 ))
 
-read -r current_mb current_source <<<"$(./scripts/gpulimit.sh)"
+# A reading that fails is an empty line here, not an exit, and an empty cap would pass the
+# checks below unchecked: it is `unread`, which refuses a raise.
+read -r current_mb current_source <<<"$(./scripts/gpulimit.sh || true)"
+[ -n "$current_source" ] || { current_mb=0; current_source=unread; }
 report() { printf '%s MiB (%s)\n' "$1" "$2"; }
 
 case "${1:-}" in
