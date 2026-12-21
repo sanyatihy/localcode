@@ -27,6 +27,9 @@ func openHarness(o opts, name string, args []string) (int, error) {
 	if _, err := exec.LookPath(name); err != nil {
 		return 2, fmt.Errorf("%s is not on PATH: %w", name, err)
 	}
+	if !here && o.configGiven {
+		return 2, remoteConfigRefused(o.config)
+	}
 	if err := ensureServer(root, o.endpoint, o.config, o.noServe, here); err != nil {
 		return 2, err
 	}
@@ -35,7 +38,8 @@ func openHarness(o opts, name string, args []string) (int, error) {
 		return 2, err
 	}
 	endpoint := o.endpoint
-	if !here {
+	// Only a sandbox needs the model on loopback. Everything else goes to it directly.
+	if !here && o.sandbox {
 		proxied, stop, err := serveRemote(o.endpoint)
 		if err != nil {
 			return 2, err
