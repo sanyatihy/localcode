@@ -1483,6 +1483,15 @@ needs no override here. It does raise on the `tool_reference` part
 Claude Code's tool search returns, so `claude-code.env` turns that search off. Claude Code's
 WebSearch runs on Anthropic's side and returns nothing against a local model; its WebFetch works.
 
+**Claude Code's own compaction carries a job past the context** (0072,
+[output](data/2026-12-21-m5max-36gb-qwen4-long-job.txt)). 72 generated files, one wrong function
+in each, five rules given once: read each whole and in order, fix by the smallest edit, leave
+files 17 and 58 alone, log each, and count them at the end. Unattended through `localcode
+claude` it took 33 minutes and 116,866 generated tokens, compacted twice at 197,000–198,000
+tokens to about 6,300, in 101 and 133 s, and made no mistake: 70 fixes of 70 byte for byte what
+the key holds, both frozen files untouched, no file skipped or read twice, no swap. One job of
+one shape: its state was on disk as it went, which is what a compaction loses least.
+
 ## llama.cpp against MLX
 
 Same model, matched by footprint — llama.cpp Q4_K_M at 17 GB against MLX 4bit at 16.1 GB —

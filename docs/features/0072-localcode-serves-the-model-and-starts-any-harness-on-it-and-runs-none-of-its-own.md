@@ -63,7 +63,7 @@ Changed: `cmd/localcode`, `internal/chain`, `internal/transcript`, `internal/har
 - [x] `localcode claude`, `localcode pi` and `localcode codex` start the model and open the
       harness on it, with and without `-sandbox`, covered by tests, and each completes a task
       on the node
-- [ ] A job that outgrows the served context finishes through Claude Code's own compaction on
+- [x] A job that outgrows the served context finishes through Claude Code's own compaction on
       Qwen4, unattended, and TECH records what it cost
 - [ ] Chains, budgets, hooks and their flags are gone, a removed flag names its replacement,
       and the scripts and packages only they used go too
