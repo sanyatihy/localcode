@@ -738,21 +738,29 @@ func repoState(repo string) (string, error) {
 // even though the boundary itself can only be exercised on the machine VISION fixes.
 var sandboxExec = "/usr/bin/sandbox-exec"
 
-// credentialRoots are the directories a session may not read, relative to the home
-// directory. Each holds credentials and nothing else, which is what makes denying it safe:
-// a directory a build also reads configuration from is not a candidate.
-var credentialRoots = []string{".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains"}
+// credentialRoots are what a session may not read, relative to the home directory. The
+// directories hold credentials and nothing else, which is what makes denying them safe: one a
+// build also reads configuration from is not a candidate. ~/.zshrc is the exception, because
+// it is where a shell's exported keys are written down; the environment a session inherits
+// already has what that file set.
+var credentialRoots = []string{".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains", ".zshrc"}
 
 // deniedRead resolves the credential roots against home. Home is resolved once and the
 // roots built from it, rather than each root resolved in turn: a root this machine has not
-// created yet still has to be denied for the day it is.
+// created yet still has to be denied for the day it is. One that is a link is denied where
+// it leads as well, since seatbelt matches the path it resolves to and a dotfile is often a
+// link into a repository.
 func deniedRead(home string) []string {
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {
 		home = resolved
 	}
 	out := make([]string, 0, len(credentialRoots))
 	for _, r := range credentialRoots {
-		out = append(out, filepath.Join(home, filepath.FromSlash(r)))
+		p := filepath.Join(home, filepath.FromSlash(r))
+		out = append(out, p)
+		if target, err := filepath.EvalSymlinks(p); err == nil && target != p {
+			out = append(out, target)
+		}
 	}
 	return out
 }

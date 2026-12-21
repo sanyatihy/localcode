@@ -392,6 +392,37 @@ func TestSandboxRefusesToReadACredentialRoot(t *testing.T) {
 	}
 }
 
+// The shell's startup file is where exported keys are written down, and it is as often a link
+// into a dotfiles repository as a file. Asserted against the kernel, by both names.
+func TestSandboxRefusesToReadTheShellsStartupFileOrWhatItLinksTo(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
+		t.Skip("no seatbelt on this platform")
+	}
+	home, dotfiles := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	target, link := filepath.Join(dotfiles, "zshrc"), filepath.Join(home, ".zshrc")
+	if err := os.WriteFile(target, []byte("export STAND_IN=not-a-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	beside := filepath.Join(dotfiles, "vimrc")
+	if err := os.WriteFile(beside, []byte("set nu"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{link: false, target: false, beside: true} {
+		out, err := exec.Command("/usr/bin/sandbox-exec", "-f", profile, "/bin/cat", path).CombinedOutput()
+		if got := err == nil; got != want {
+			t.Errorf("reading %s: allowed %v, want %v: %s", path, got, want, out)
+		}
+	}
+}
+
 func TestSandboxProfileQuotesAPathThatWouldEndTheString(t *testing.T) {
 	got := sbplString(`/a/"b`)
 	if got != `"/a/\"b"` {
