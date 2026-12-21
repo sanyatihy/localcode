@@ -1688,3 +1688,31 @@ func TestLocalResultCapIsReadFromTheMachinesSettings(t *testing.T) {
 		t.Error("a value that is not a count must be refused")
 	}
 }
+
+// The config a server is started on is the flag's, then this machine's SERVE_CONFIG, then
+// the committed default, so a Mac serving another model says so once.
+func TestServingConfigIsTheFlagsThenTheMachinesThenTheDefault(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if got, err := resolveConfig(""); err != nil || got != defaultConfig {
+		t.Fatalf("no file: got %q err %v, want %q", got, err, defaultConfig)
+	}
+	path, _ := localSettingsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("SERVE_CONFIG=\"config/node-qwen4.env\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveConfig(""); err != nil || got != "config/node-qwen4.env" {
+		t.Errorf("machine's: got %q err %v", got, err)
+	}
+	if got, err := resolveConfig("config/tuned.env"); err != nil || got != "config/tuned.env" {
+		t.Errorf("the flag must win: got %q err %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte("SERVE_CONFIG\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveConfig(""); err == nil {
+		t.Error("a settings file that does not parse must be refused, not read as the default")
+	}
+}

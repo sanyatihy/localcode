@@ -1,0 +1,120 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/sanyatihy/localcode/internal/harness"
+)
+
+// openHarness starts the model where nothing serves it and runs one harness on it, with the
+// user's arguments untouched and nothing written to that harness's own settings.
+func openHarness(o opts, name string, args []string) (int, error) {
+	here, err := loopback(o.endpoint)
+	if err != nil {
+		return 2, err
+	}
+	root, err := resolveCheckout(o.checkout)
+	if err != nil {
+		return 2, err
+	}
+	// Before the server: a harness that is not installed should not cost a model load.
+	if _, err := exec.LookPath(name); err != nil {
+		return 2, fmt.Errorf("%s is not on PATH: %w", name, err)
+	}
+	if err := ensureServer(root, o.endpoint, o.config, o.noServe, here); err != nil {
+		return 2, err
+	}
+	p, err := readProps(o.endpoint)
+	if err != nil {
+		return 2, err
+	}
+	if p == nil || p.Settings.NCtx <= 0 {
+		return 2, fmt.Errorf("%s does not say what context it serves", o.endpoint)
+	}
+	model := p.ModelID
+	if model == "" {
+		model = filepath.Base(p.ModelPath)
+	}
+	endpoint := o.endpoint
+	if !here {
+		proxied, stop, err := serveRemote(o.endpoint)
+		if err != nil {
+			return 2, err
+		}
+		defer stop()
+		endpoint = proxied
+	}
+	s := harness.Opening{
+		Served: harness.Served{Endpoint: endpoint, Model: model, Context: p.Settings.NCtx},
+		Root:   root,
+		// A sandbox that closes the network closes the search with it.
+		Search:   !o.noSearch && (!o.sandbox || o.net),
+		Confined: o.sandbox,
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return 2, fmt.Errorf("no working directory: %w", err)
+	}
+	if o.sandbox {
+		s.Briefing = sandboxBriefing(cwd)
+	}
+	h, err := harness.Open(name, s, args)
+	if err != nil {
+		return 2, err
+	}
+	if o.sandbox {
+		if h, err = confine(h, cwd, o.net); err != nil {
+			return 2, err
+		}
+	}
+	return runForeground(h)
+}
+
+// confine puts a harness inside the same seatbelt policy a session has always had.
+func confine(h harness.Opened, cwd string, net bool) (harness.Opened, error) {
+	if _, err := os.Stat(sandboxExec); err != nil {
+		return h, fmt.Errorf("no %s, so -sandbox cannot be honoured", sandboxExec)
+	}
+	state, err := repoState(cwd)
+	if err != nil {
+		return h, err
+	}
+	profile, err := writeSandboxProfile(state, cwd, net, h.Writable)
+	if err != nil {
+		return h, err
+	}
+	h.Args = append([]string{"-f", profile, h.Bin}, h.Args...)
+	h.Bin = sandboxExec
+	return h, nil
+}
+
+// runForeground gives the harness this terminal and passes its exit code through. Interrupts
+// are the harness's: it shares the terminal's foreground group and gets each one itself, so
+// this process only has to outlive them. Caught rather than ignored, because an ignored
+// signal stays ignored in a child.
+func runForeground(h harness.Opened) (int, error) {
+	held := make(chan os.Signal, 1)
+	signal.Notify(held, os.Interrupt, syscall.SIGQUIT)
+	defer signal.Stop(held)
+	cmd := exec.Command(h.Bin, h.Args...)
+	cmd.Env = h.Env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if code := exit.ExitCode(); code >= 0 {
+			return code, nil
+		}
+		return 1, nil // ended by a signal
+	}
+	if err != nil {
+		return 2, fmt.Errorf("could not run %s: %w", h.Bin, err)
+	}
+	return 0, nil
+}

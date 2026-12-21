@@ -53,6 +53,7 @@ const usage = `localcode — drive the local model in this repository
 
 usage:
   localcode [flags] [prompt]   run the agent here
+  localcode <harness> [args]   start the model if it is down and open a harness on it: %s
   localcode serve              start the server the endpoint is served by
   localcode stop               stop it, waiting for the memory back
   localcode status             what is being served, if anything
@@ -66,8 +67,11 @@ flags:
   -harness name      which agent to run the sessions in (%s)
   -endpoint url      the server to use (default ~/.config/localcode/endpoint, else
                      http://127.0.0.1:8081)
-  -config file       the serving config to start (default config/agent.env)
+  -config file       the serving config to start (default SERVE_CONFIG in
+                     ~/.config/localcode/localcode.env, else config/agent.env)
   -no-serve          refuse if no server is running, rather than starting one
+  -sandbox           confine a harness: writes to this project, network to loopback
+  -no-search         give a harness no web search; it otherwise uses Exa, a third party
   -net               allow outbound network for this session (loopback only by default)
   -ceiling pct       lower the ceiling below what the reserve already allows
   -calls n           override the tool-call budget the ceiling implies
@@ -82,11 +86,13 @@ flags:
 
 func main() {
 	fs := flag.NewFlagSet("localcode", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, harness.Names()) }
+	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, harness.OpenNames(), harness.Names()) }
 	checkoutFlag := fs.String("checkout", "", "the localcode checkout to read configuration from")
 	agentName := fs.String("harness", harness.DefaultAgent, "which agent to run the sessions in")
 	endpoint := fs.String("endpoint", "", "the server to use")
-	config := fs.String("config", "config/agent.env", "the serving config to start")
+	config := fs.String("config", "", "the serving config to start")
+	sandbox := fs.Bool("sandbox", false, "confine a harness's writes and network")
+	noSearch := fs.Bool("no-search", false, "give a harness no web search")
 	noServe := fs.Bool("no-serve", false, "refuse if no server is running")
 	net := fs.Bool("net", false, "allow outbound network for this session")
 	ceiling := fs.Int("ceiling", 100, "how much of the window a session may fill, in percent")
@@ -124,17 +130,30 @@ func main() {
 		os.Exit(2)
 	}
 
+	// Whether -config was typed is asked before the machine's own default fills it in: the
+	// serving daemon refuses a config somebody asked for, not one this machine always runs.
+	configGiven := *config != ""
+	if *config, err = resolveConfig(*config); err != nil {
+		fmt.Fprintln(os.Stderr, "localcode: "+err.Error())
+		os.Exit(2)
+	}
+
 	args := fs.Args()
 	var code int
+	open := opts{checkout: *checkoutFlag, endpoint: server, config: *config, noServe: *noServe,
+		net: *net, sandbox: *sandbox, noSearch: *noSearch}
 	switch {
+	case len(args) > 0 && harness.Openable(args[0]):
+		code, err = openHarness(open, args[0], args[1:])
+	case misplaced(args):
+		code, err = 2, fmt.Errorf("%q takes nothing after it: options come first, as in `localcode %s %s`",
+			args[0], strings.Join(args[1:], " "), args[0])
 	case refusable(args):
 		code, err = 2, notACommand(args)
 	case len(args) > 0 && args[0] == "status":
 		code, err = status(os.Stdout, server, from)
 	case len(args) > 0 && args[0] == "serve":
-		given := false
-		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "config" })
-		code, err = serveServer(*checkoutFlag, server, *config, given)
+		code, err = serveServer(*checkoutFlag, server, *config, configGiven)
 	case len(args) > 0 && args[0] == "stop":
 		code, err = stopServer(*checkoutFlag, server)
 	case len(args) > 1 && args[0] == "hook":
@@ -174,6 +193,8 @@ type opts struct {
 	config   string
 	noServe  bool
 	net      bool
+	sandbox  bool
+	noSearch bool
 	ceiling  int
 	calls    int
 	sessions int
@@ -340,6 +361,13 @@ var subcommands = []string{"account", "hook", "serve", "sessions", "status", "st
 // hookNames are the hooks `hook` will run. Kept beside the refusal that names them; a test
 // holds them to what internal/chain actually accepts.
 var hookNames = []string{"gate", "stop"}
+
+// misplaced reports a command that takes no arguments and was given some. Flags end at the
+// first word, so `localcode serve -config other.env` parsed as `serve` and served the default,
+// saying nothing: it began downloading a model nobody had asked for.
+func misplaced(args []string) bool {
+	return len(args) > 1 && slices.Contains([]string{"serve", "status", "stop", "sessions"}, args[0])
+}
 
 // refusable reports whether what was typed is neither a command this binary has nor work
 // for the model. Two shapes are, and both are cheap to be sure about: a subcommand given
@@ -1160,7 +1188,7 @@ func resolveEndpoint(flagValue string) (endpoint, from string, err error) {
 
 // localSettingsPath is this machine's own launcher settings, KEY="value" lines beside the
 // endpoint and ssh files. The repository holds defaults; what one machine runs with is its
-// state. RESULT_CAP_TOKENS is the one key read so far.
+// state. RESULT_CAP_TOKENS and SERVE_CONFIG are the keys read.
 func localSettingsPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1169,31 +1197,60 @@ func localSettingsPath() (string, error) {
 	return filepath.Join(home, ".config", "localcode", "localcode.env"), nil
 }
 
-// localResultCap reads RESULT_CAP_TOKENS from that file: 0 with no file or no such key,
-// which is the derived share, and an error for a value that is not a count.
-func localResultCap() (int, error) {
-	path, err := localSettingsPath()
+// localSetting reads one key from that file: "" with no file or no such key, and the last
+// line's value when a key is written twice, as a shell sourcing the file would have it.
+func localSetting(name string) (value, path string, err error) {
+	path, err = localSettingsPath()
 	if err != nil {
-		return 0, err
+		return "", "", err
 	}
 	vars, err := harness.ParseEnvFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil // no file is the default
+		return "", path, nil // no file is the default
 	}
 	if err != nil {
-		return 0, err
+		return "", path, err
 	}
-	cap := 0
 	for _, kv := range vars {
-		if name, value, _ := strings.Cut(kv, "="); name == "RESULT_CAP_TOKENS" {
-			n, err := strconv.Atoi(value)
-			if err != nil || n <= 0 {
-				return 0, fmt.Errorf("%s: RESULT_CAP_TOKENS is %q, not a count of tokens", path, value)
-			}
-			cap = n
+		if key, v, _ := strings.Cut(kv, "="); key == name {
+			value = v
 		}
 	}
-	return cap, nil
+	return value, path, nil
+}
+
+// localResultCap reads RESULT_CAP_TOKENS: 0 when it is not set, which is the derived share,
+// and an error for a value that is not a count.
+func localResultCap() (int, error) {
+	value, path, err := localSetting("RESULT_CAP_TOKENS")
+	if err != nil || value == "" {
+		return 0, err
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s: RESULT_CAP_TOKENS is %q, not a count of tokens", path, value)
+	}
+	return n, nil
+}
+
+// defaultConfig is what a machine that names no config of its own serves.
+const defaultConfig = "config/agent.env"
+
+// resolveConfig settles which serving config a server started here gets: the flag, this
+// machine's SERVE_CONFIG, or the default. A relative path is read from the checkout, as the
+// flag's is, because serve.sh runs there.
+func resolveConfig(flagValue string) (string, error) {
+	if flagValue != "" {
+		return flagValue, nil
+	}
+	value, _, err := localSetting("SERVE_CONFIG")
+	if err != nil {
+		return "", err
+	}
+	if value != "" {
+		return value, nil
+	}
+	return defaultConfig, nil
 }
 
 // sshConfigPath is where this machine says which login drives the server at its endpoint.
