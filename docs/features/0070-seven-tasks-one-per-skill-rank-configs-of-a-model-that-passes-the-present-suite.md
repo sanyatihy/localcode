@@ -39,7 +39,7 @@ config and says whether its answers are as good, and the same for harnesses.
   worse setting would not show. Rejected: one task per skill, which grades the model.
 - **Every rule is stated.** A hidden test checks only what the task's text says, a reference
   answer must pass and near misses must fail.
-- **Harnesses on one served config.** `cmd/tier2` runs localcode, Claude Code, Pi and Codex
+- **Harnesses on one served config.** `cmd/tier2` runs Claude Code, Pi and Codex
   over one task of several files, in turn, three runs or more each. A row carries hidden cases passed, time,
   tokens generated and ingested, and turns. Runs alternate, since one run of a thinking model
   varies by minutes.
@@ -56,10 +56,10 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
       traffic, with a named amount of memory held beside it
 - [ ] Two or three patch tasks with partial credit, held to references and near misses, that
       Qwen4 does not pass every time
-- [ ] `cmd/tier2` compares localcode, Claude Code, Pi and Codex on a task of several files, in
+- [ ] `cmd/tier2` compares Claude Code, Pi and Codex on a task of several files, in
       alternating runs, by hidden cases, time and tokens
 - [ ] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
-      four harnesses, with what each comparison decides
+      three harnesses, with what each comparison decides
 
 ## Log
 - 2026-12-21 · The owner's rule: a suite Qwen4 can complete is not hard enough. Tasks are now
@@ -69,3 +69,4 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
   harnesses on one Mac. The seven skills go, and with them the long-context and
   conflicting-instruction tasks; partial credit and the calibration rule stay. The title
   changes with it.
+- 2026-12-21 · localcode leaves the harness comparison: the owner retires it as a harness.
