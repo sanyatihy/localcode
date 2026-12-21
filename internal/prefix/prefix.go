@@ -4,7 +4,7 @@
 // holds when the turn arrives.
 //
 // It replays a fixed conversation rather than driving a harness: only a scripted one
-// repeats. serverlog.go reads the same account for traffic nobody scripted.
+// repeats.
 package prefix
 
 import (

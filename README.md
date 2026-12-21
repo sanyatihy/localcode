@@ -84,7 +84,8 @@ Expect `smoke passed` and the Qwen model at **49152 ctx**. Then try a small task
 mkdir -p ~/Developer/localcode-tryout
 cd ~/Developer/localcode-tryout
 git init
-localcode -sessions 3 "Create hello.py that prints Hello from localcode, run it with python3, and finish."
+localcode claude --tools Bash,Edit,Read,Write -p --permission-mode acceptEdits \
+  --allowedTools "Bash(python3 hello.py)" -- "Create hello.py that prints Hello from localcode and run it with python3."
 python3 hello.py
 localcode stop
 ```
@@ -115,42 +116,24 @@ it down and waits for memory to be released.
 Run from the repository you want the agent to edit:
 
 ```sh
-localcode                         # interactive session
-localcode "fix the failing test"  # sessions run back to back
-localcode sessions                # list this repository's chains
-localcode -continue               # continue the newest chain
-localcode -resume <id>            # continue a specific chain
-localcode -fork <id>              # start from an earlier handoff
-localcode account                 # report the latest chain's cost
+localcode claude                  # Claude Code on the local model
+localcode pi                      # Pi
+localcode codex                   # Codex
+localcode claude -p "fix the failing test"   # anything after the name is the harness's own
+localcode -sandbox pi             # confined: see below
+localcode stop                    # free the memory
 localcode -h                      # all commands and flags
 ```
 
-Session state lives under `~/.local/state/localcode/`, keyed by repository path.
-The agent edits your project files; its handoffs stay outside the project.
+Each starts the server when none is running and leaves it running. The harness keeps its own
+sessions, permissions and compaction, and its own settings are not touched: a plain `claude`
+still goes where you sent it. localcode's flags come before the command.
 
-### One instruction, run until it is done
+At a small context, give Claude Code few tools: `localcode claude --tools Bash,Edit,Read,Write`.
+Its whole set costs tens of thousands of tokens before the first word.
 
-Each session has a context and tool-call budget. At its limit, it writes a handoff;
-the next session reads that handoff and the original instruction. Interactive
-sessions wait for you to run `-continue`; an instruction starts subsequent sessions
-automatically. This replaces compaction: see
-[session handoffs](docs/TECH.md#sessions-hand-off-instead-of-compacting).
-
-| exit | meaning |
-|---|---|
-| 0 | the chain reports completion, or the interactive session exits cleanly |
-| 1 | unfinished: a repeated next step, session limit, timeout, interruption or agent failure |
-| 2 | setup or invocation failure |
-
-An unfinished chain names its handoff; inspect it before resuming. Verify the
-resulting changes and tests even when the agent reports completion.
-
-| flag | default | purpose |
-|---|---|---|
-| `-sessions <n>` | 60 | maximum sessions per instruction |
-| `-session-timeout <d>` | 1h | time limit per session; off interactively |
-| `-ceiling <pct>` | maximum that fits | lower the context budget |
-| `-calls <n>` | derived from context | override the tool-call budget |
+**Web search** is on, through [Exa](https://exa.ai)'s keyless service, because a local model has
+none of its own. What the model searches for leaves your machine; `-no-search` turns it off.
 
 ### Configuration and sandbox
 
@@ -161,9 +144,10 @@ build carrying the MTP head. Stop the server before changing configs; an existin
 server is reused. See [serving measurements](docs/TECH.md#serving) and
 [harness comparisons](harness/README.md) for alternatives.
 
-The agent's network is loopback-only; `-net` allows outbound access for that run.
-Writes are limited to the project, its named sibling worktrees, temporary files,
-caches and agent state. Reads exclude credential directories such as `~/.ssh`.
+`-sandbox` confines a harness: writes to the project, its named sibling worktrees, temporary
+files, caches and the harness's own state, and network to loopback, which turns search off too.
+`-net` opens the network for that run. Reads exclude credential directories such as `~/.ssh`.
+Without `-sandbox` the harness's own permissions are what hold it.
 Additional writable paths go in `~/.config/localcode/writable`, one per line.
 See [the sandbox boundary](docs/TECH.md#the-local-model-runs-in-any-repository-sandboxed).
 
@@ -181,7 +165,7 @@ the endpoint and drive it:
 
 ```sh
 ENDPOINT=http://mac.local:8081 make smoke
-localcode -endpoint http://mac.local:8081 "fix the failing test"
+localcode -endpoint http://mac.local:8081 claude
 ```
 
 Write that URL to `~/.config/localcode/endpoint` to make it this machine's default;
@@ -312,7 +296,7 @@ works at.
 
 ```sh
 ENDPOINT=http://10.99.0.2:8081 make smoke
-localcode -endpoint http://10.99.0.2:8081 "fix the failing test"
+localcode -endpoint http://10.99.0.2:8081 claude
 ```
 
 Name the node's login once, beside the endpoint, and the laptop stops and starts it with no
@@ -338,13 +322,25 @@ What this machine runs the harness with that the committed file does not goes in
 repository holds defaults; a setting one machine runs is that machine's state.
 
 The launcher's own settings go in `~/.config/localcode/localcode.env`, in the same form.
-`RESULT_CAP_TOKENS="2560"` caps what one tool result may add to a session, which is what
-sizes the reserve above its ceiling: derived, the reserve is a quarter of the window and
-grows with it, so at 98,304 served the cap measured at 49,152 gives a 65,536-token ceiling
-instead of 55,296.
+`SERVE_CONFIG="config/node-qwen4.env"` names the config a server started on this machine gets
+when `-config` does not.
 
 The node is also on Wi-Fi at `<its Wi-Fi address>`. Nothing authenticates the endpoint — serve
 only on a network you trust.
+
+### Qwen4 on a Mac that does other work
+
+A 36 GB M5 Max that is logged in and runs Docker or agents can serve
+[Qwen4-35B-A3B](config/node-qwen4.env) at 262,144 tokens on demand. The first start downloads
+about 33 GB, and it wants the raised GPU cap that `install.sh --cap-only` keeps (above):
+
+```sh
+localcode -config config/node-qwen4.env claude
+localcode stop                # frees about 26 GB
+```
+
+A copy of that file outside the checkout, named by its full path, is where a machine's own
+changes go.
 
 ## Checks and benchmarks
 
@@ -382,7 +378,7 @@ laptop. Results and their limits live in [TECH](docs/TECH.md); raw rows are in
 | directory | contents |
 |---|---|
 | [cmd](cmd) | Localcode launcher, scoring and reporting commands |
-| [internal](internal) | harness adapters, session budgets and measurement code |
+| [internal](internal) | harness openers and adapters, and measurement code |
 | [config](config) | serving profiles and machine limits |
 | [scripts](scripts) | serving, checks and measurement scripts |
 | [tasks](tasks) | scoring fixtures |

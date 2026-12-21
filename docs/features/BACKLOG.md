@@ -47,62 +47,11 @@ trigger nobody watches is not an idea, it is a hedge.
   throw it away. What a user actually sees is `no server at <url>, and -no-serve was given`, or
   a twenty-minute wait. Two call sites, one line each. Promote when: someone hits a dead
   endpoint and cannot tell from the output what to start — or when that file is open anyway.
-- **A controlled chain on real source at both ceilings** — 0034 settled the driver's default
-  on two readings that disagree, and neither is the measurement wanted. The fixture pair is
-  controlled but runs work whose calls cost a third of real ones, so the small ceiling never
-  binds in it; the real-source pair binds every session but interleaved the two
-  configurations across phases of one instruction, so its arms did different work. What
-  would settle it is one instruction on a real repository run twice, once per ceiling, from
-  the same starting commit — scored by what landed rather than by wall clock, since the two
-  are within 3% per tool call. Promote when: the default is questioned again, or a repository
-  and an instruction worth spending two full chains on are in hand.
-- **Spill a tool result to a file instead of dropping it** — Pi caps tool output at 50 KB or
-  2,000 lines; `localcode` sets `BASH_MAX_OUTPUT_LENGTH` and the excess is simply gone, so a
-  session that needed it re-runs the command through a filter and pays a turn plus the
-  command's own time. 0023 considered a spill and dropped it, reasoning that a `PostToolUse`
-  hook runs once the result is already in the conversation and so can only add context. That
-  is true of `PostToolUse` and not of `PreToolUse`, which is the hook the gate already uses
-  to rewrite an input — `ClampRead` narrows a `Read` there today, and the `Verdict.Input`
-  channel it returns through is not specific to `Read`. A `Bash` command rewritten to
-  redirect into the session directory and return only its tail would leave the whole output
-  where the session can grep it, and name the path so the loss is visible rather than
-  silent. Against it: a targeted re-run costs one call and so does a grep, so the win is on
-  slow commands and on the session knowing what it lost, not on tokens. Promote when: a
-  chain is measured losing work to a truncated result, or `go test` output at a real
-  repository's size is shown to exceed the cap that a session then cannot recover.
-
-- **Flip the chain's default harness to Pi** — 0040 measured Pi cheaper than the incumbent
-  on every per-session column across four chains, and TECH says to drive a chain with
-  `-harness pi`, but `harness.DefaultAgent` is still `claude-code`. Promote when: more
-  chains agree, or a reading exists of what the default costs one-shot patch work, which
-  0010 says is the job the incumbent wins.
-- **Move `AppendJSON` out of the scoring package** — `cmd/localcode` imports `internal/eval`
-  for a durable JSONL append and nothing else, so the session supervisor depends on the
-  scorer to write a line. Promote when: a third caller needs it, or something else forces
-  the import graph open. Behaviour-neutral either way.
-- **Declare `Agent` in the package that consumes it** — the interface sits in
-  `internal/harness` beside its implementations; its only consumer is `cmd/localcode`.
-  `Driver` gets this right, declared in `internal/eval`. The registry behind `NewAgent` is a
-  real reason to keep the constructor where it is, and none to keep the interface there.
-  Promote when: a second consumer appears, or the registry moves anyway.
-- **Fold the two harness adapter families into one** — every harness is written twice:
-  `ClaudeCode`/`claudeCodeAgent`, `Pi`/`piAgent`, once behind `Driver` for `cmd/tier2` and
-  once behind `Agent` for `cmd/localcode`, 863 lines across six files. Looked at as debt it
-  is obvious and it was examined and left: the two lifecycles genuinely differ — tier 2 runs
-  a harness to completion in a scratch checkout, `localcode` runs a budgeted session with
-  hooks — and tier 2 is the instrument VISION requires to keep reproducing its numbers, so
-  the merge risks a published comparison for a gain that is aesthetic. Promote when: a third
-  harness has to be written twice, or a bug is found in one copy and not the other.
 - **Deny a read of a `.env` inside the repository being worked on** — 0044 denies the
   credential roots outside the working tree, and the commonest real secret on a developer's
   disk is inside it, where a path deny cannot reach without breaking the case where fixing
   that file is the task. Promote when: a session is seen reading one it had no reason to,
   or the sandbox gains a rule that can express "read once, never write onward".
-- **Split `cmd/localcode/main.go`** — 787 lines carrying flag parsing, subcommand dispatch,
-  the server lifecycle, seatbelt profile generation, the state-directory layout and the hook
-  entry point. Examined and left: the split is a pure move with no behaviour change, it
-  costs every `git blame` on the file, and no feature so far has had to edit three of those
-  concerns at once. Promote when: one does, or the file grows a seventh concern.
 - **Structured logging, which this project should not adopt** — the Go checklist asks for
   `log/slog` with key-value pairs and this repo uses `fmt.Fprintf` to stderr throughout.
   That is correct here and the checklist's own CLI section says why: stdout is data, stderr
@@ -149,12 +98,6 @@ trigger nobody watches is not an idea, it is a hedge.
   measured the chain at 32,768 by passing the flag. Whichever way it is settled, the default
   now wants to be the stock config rather than the fork one. Promote when: a chain is started
   without `-config` and the context it gets is questioned.
-- **A session whose transcript cannot be found is recorded as costing nothing** — `chain.Cost`
-  answers `-1, 0` when no transcript exists, the gate never sees the ceiling, and every call
-  lands in one turn, so the session runs until the server refuses it (seen on the first node,
-  where the sandbox had dropped `~/.claude`; that cause is fixed, the silence is not). Promote
-  when: the next launcher change touches the gate — a missing transcript should end the
-  session with a named reason, not a zero.
 - **A killed launcher orphans its Claude Code child** — the launcher runs the agent in its own
   session so the terminal's Ctrl-C reaches it, but a `kill` of the launcher from elsewhere
   leaves the agent running against the endpoint; on 2026-09-15 that orphan shared the node's
@@ -166,23 +109,6 @@ trigger nobody watches is not an idea, it is a hedge.
   llama.cpp fork, publishes no prefill figure, and its M5 workaround disables the Metal tensor
   path the node's ingest lead likely rests on. Promote when: the laptop's desk is what binds a
   real session again, or 0060 shows a second runtime can be driven through a chain.
-- **A chain can re-plan the same work every session and finish none of it** — on 0062's
-  real-work instruction, at a 24,576-token ceiling, sessions on both runtimes re-read a 32 KB
-  report and the data, wrote part of a generator, hit the ceiling and handed off a plan the
-  next one began again, until the stall guards (0036) ended both chains; one Splash session
-  changed five lines and no other session changed anything. Faster decode bought more such
-  sessions, not a result. The ceiling is already all the launcher's arithmetic allows at a served 49,152, and the
-sessions' last turns used three quarters of the reserve above it, so the lever is a larger
-served context and not a smaller reserve; that was not tried. Promote when: real work is next judged — a session should be told to
-  commit partial work to the repository before it plans, so the next one inherits files and
-  not intentions.
-- **A `Write` that fails to parse twice for the same reason is a loop the launcher can see** —
-  on 2026-09-22 a session retried one file write five times at five minutes each, every
-  reply cut at the output cap and refused by the harness as unparsable JSON, until its
-  ceiling ended it. The launcher reads the transcript already; two identical unparsable calls
-  in a row should end the session with that reason named in the handoff, and a handoff that
-  says "the file is too big for one reply" is what the next session needs. Promote when: the
-  launcher's gate next changes, or a chain loses another half hour to this.
 - **A licence for the repository** — VISION names people reproducing these choices on
   comparable Apple Silicon as an audience, but with no LICENSE they have no right to copy,
   run or adapt any of it. Leaning: Apache-2.0, or MIT. Promote when: the owner picks one; it
@@ -207,3 +133,17 @@ served context and not a smaller reserve; that was not tried. Promote when: real
   macOS `stat`, is skipped in every pull request's checks and runs only on a Mac. A macOS job
   running `make check` would hold the installer to its tests where review happens. Promote when:
   CI minutes allow a macOS runner, or the foundation's pipeline offers one.
+- **Splash with Qwen4 on the node** — Splash 1.9.1 loads the same `UD-Q4_K_M` file
+  `config/node-qwen4.env` serves, with a 0.79 GB drafter; its release notes claim 299 tok/s of
+  decode and 5,947 of prefill on a 32-core 36 GB M5 Max, against about 100 and 1,200 measured
+  here on llama.cpp, and it releases its memory after ten idle minutes. Vendor figures, none
+  taken here. It now takes `--port`, so 0063's forwarder is not needed. The owner deferred it
+  on 2026-12-21, putting quality and memory before speed. Promote when: Qwen4's speed is what
+  limits real work, or the owner asks; re-plan 0063 first, which was written for 1.0 and 27B.
+- **A smaller Q4 of Qwen4** — ISTA-DASLab's GSQ-RCO `Q4_K_S` takes 19.4 GB on the GPU, against
+  about 22 for `UD-Q4_K_M`, and its publisher scores it level with the unquantised model.
+  Promote when: the node runs short of memory with the model loaded, and a
+  suite exists that Qwen4 does not pass outright, to check the claim.
+- **`screen.sh` fills with sixteen repeated words** — the ladder did too until it moved to
+  `scripts/ladderfill.py`: a model with an n-gram table on disk is never made to read it, so
+  a filled screen flatters its ingest. Promote when: a Qwen4 candidate is screened.

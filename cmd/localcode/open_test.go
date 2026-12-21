@@ -1,0 +1,208 @@
+package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// opened runs one harness against a healthy server through a recording stub, and returns
+// the arguments and the environment the stub was given.
+func opened(t *testing.T, name, script string, o opts, args ...string) (argv []string, env string, code int) {
+	t.Helper()
+	root := fakeCheckout(t)
+	t.Chdir(t.TempDir())
+	file := stubAgent(t, name, script)
+	o.checkout, o.noServe = root, true
+	if o.endpoint == "" {
+		o.endpoint = healthy(t, http.StatusOK)
+	}
+	code, err := openHarness(o, name, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := os.ReadFile(file + ".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(a), "\n"), "\n"), string(e), code
+}
+
+func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want []string // somewhere in the arguments or the environment
+	}{
+		{"claude", []string{"ANTHROPIC_BASE_URL=", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=45056", "ANTHROPIC_MODEL=", "--disallowedTools=WebSearch", "mcp.exa.ai"}},
+		{"pi", []string{"LOCALCODE_ENDPOINT=", "LOCALCODE_CONTEXT=49152", "served.js", "--provider", "LOCALCODE_SEARCH="}},
+		{"codex", []string{"model_provider=", "/v1", "model_context_window=49152", "mcp.exa.ai"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			argv, env, code := opened(t, tc.name, "exit 7", opts{}, "fix it", "--flag", "x y")
+			if code != 7 {
+				t.Errorf("exit %d, want the harness's own 7", code)
+			}
+			if got := argv[len(argv)-3:]; !slices.Equal(got, []string{"fix it", "--flag", "x y"}) {
+				t.Errorf("the user's arguments arrived as %q", got)
+			}
+			all := strings.Join(argv, "\n") + "\n" + env
+			for _, w := range tc.want {
+				if !strings.Contains(all, w) {
+					t.Errorf("nothing says %q in\n%s", w, strings.Join(argv, "\n"))
+				}
+			}
+		})
+	}
+}
+
+func TestSearchIsLeftOutWhenAskedAndWhenTheSandboxClosesTheNetwork(t *testing.T) {
+	passthroughSandbox(t)
+	for _, name := range []string{"claude", "pi", "codex"} {
+		for _, tc := range []struct {
+			label  string
+			o      opts
+			search bool
+		}{
+			{"-no-search", opts{noSearch: true}, false},
+			{"-sandbox", opts{sandbox: true}, false},
+			{"-sandbox -net", opts{sandbox: true, net: true}, true},
+		} {
+			t.Run(name+" "+tc.label, func(t *testing.T) {
+				argv, env, _ := opened(t, name, "", tc.o)
+				if got := strings.Contains(strings.Join(argv, "\n")+env, "mcp.exa.ai"); got != tc.search {
+					t.Errorf("search given: %v, want %v", got, tc.search)
+				}
+			})
+		}
+	}
+}
+
+// Confined, a harness runs under sandbox-exec on the policy sessions have always had, with
+// its own state directory writable and the credential roots unread.
+func TestSandboxedHarnessRunsUnderThePolicy(t *testing.T) {
+	root := fakeCheckout(t)
+	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "profile")
+	stub := filepath.Join(dir, "sandbox-exec")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\ncp \"$2\" "+seen+"\nshift 2\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := sandboxExec
+	sandboxExec = stub
+	t.Cleanup(func() { sandboxExec = old })
+	argv := stubAgent(t, "pi", "")
+	code, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true, sandbox: true}, "pi", nil)
+	if err != nil || code != 0 {
+		t.Fatalf("exit %d: %v", code, err)
+	}
+	profile, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("it did not run under the sandbox: %v", err)
+	}
+	for _, want := range []string{"/.pi\"", "(deny network*)", "/.ssh\"", "(deny file-write*)"} {
+		if !strings.Contains(string(profile), want) {
+			t.Errorf("the policy does not hold %q:\n%s", want, profile)
+		}
+	}
+	if a, _ := os.ReadFile(argv); !strings.Contains(string(a), "You are running in a sandbox") {
+		t.Error("the harness is not told what it is inside")
+	}
+}
+
+func TestAHarnessThatIsNotInstalledIsRefusedBeforeAModelIsLoaded(t *testing.T) {
+	root := fakeCheckout(t)
+	t.Setenv("PATH", t.TempDir())
+	started := filepath.Join(t.TempDir(), "started")
+	if err := os.WriteFile(filepath.Join(root, "scripts", "serve.sh"), []byte("#!/bin/sh\ntouch "+started+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := openHarness(opts{checkout: root, endpoint: "http://127.0.0.1:1"}, "pi", nil); err == nil || code != 2 {
+		t.Errorf("exit %d, %v; want a refusal", code, err)
+	}
+	if _, err := os.Stat(started); err == nil {
+		t.Error("a model was started for a harness that is not there")
+	}
+}
+
+func TestOptionsAfterACommandAreRefusedRatherThanIgnored(t *testing.T) {
+	for _, args := range [][]string{{"serve", "-config", "x.env"}, {"stop", "now"}, {"status", "-endpoint", "y"}} {
+		if !misplaced(args) {
+			t.Errorf("%q would run with the rest ignored", args)
+		}
+	}
+	for _, args := range [][]string{{"serve"}, {"claude", "-p", "hi"}, {"account", "id"}, {"fix", "the", "bug"}, {}} {
+		if misplaced(args) {
+			t.Errorf("%q is refused", args)
+		}
+	}
+}
+
+func TestOpeningAHarnessWritesNothingToTheRepositoryOrItsOwnSettings(t *testing.T) {
+	root := fakeCheckout(t)
+	repo := t.TempDir()
+	t.Chdir(repo)
+	stubAgent(t, "claude", "")
+	if _, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true}, "claude", nil); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{repo, home} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("%s holds %v after a harness was opened", dir, entries)
+		}
+	}
+}
+
+func TestAServerThatIsNotReadyIsRefusedWhenNoneMayBeStarted(t *testing.T) {
+	root := fakeCheckout(t)
+	t.Chdir(t.TempDir())
+	argv := stubAgent(t, "pi", "")
+	code, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusServiceUnavailable), noServe: true}, "pi", nil)
+	if err == nil || code != 2 {
+		t.Errorf("exit %d, %v; want a refusal", code, err)
+	}
+	if _, err := os.Stat(argv); err == nil {
+		t.Error("the harness was opened on a server that is not ready")
+	}
+}
+
+// What 0072 removed says what replaced it, and only before the harness's name: after it,
+// the same spelling is the harness's own.
+func TestWhatIsRetiredNamesItsReplacement(t *testing.T) {
+	for _, argv := range [][]string{
+		{"-continue"}, {"--resume", "x"}, {"-sessions=3", "fix it"}, {"-ceiling", "50", "claude"},
+		{"-harness", "pi"}, {"sessions"}, {"account"}, {"hook", "gate"}, {"-config", "x.env", "-calls", "9"},
+	} {
+		if err := retired(argv); err == nil || !strings.Contains(err.Error(), "is gone: ") {
+			t.Errorf("%q: %v, want a refusal that says what replaced it", argv, err)
+		}
+	}
+	for _, argv := range [][]string{{"claude", "--continue"}, {"pi", "--resume", "x"}, {"serve"}, {"-config", "x", "codex", "resume"}, {}} {
+		if err := retired(argv); err != nil {
+			t.Errorf("%q is refused: %v", argv, err)
+		}
+	}
+}
+
+func TestAnInstructionIsNotTakenForACommand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	code, err := run([]string{"fix the failing test"})
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "goes to a harness") {
+		t.Errorf("exit %d, %v; want it pointed at a harness", code, err)
+	}
+}
