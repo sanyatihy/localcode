@@ -208,6 +208,7 @@ func TestInstallCopiesExactlyWhatRootRuns(t *testing.T) {
 	}{
 		{"node", nil, nil, []string{"LINK_FILES", "CAP_FILES"}, "config/machine-m5max-36gb.json"},
 		{"laptop", []string{"--link-only"}, []string{"MACHINE=config/machine.json"}, []string{"LINK_FILES"}, "config/machine.json"},
+		{"cap only", []string{"--cap-only"}, nil, []string{"CAP_FILES"}, "config/machine-m5max-36gb.json"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			in := runInstall(t, testRoot(t), c.args, c.env...)
@@ -772,6 +773,50 @@ func TestInstallLinkOnlyRefusesAMachineWithTheCapInstalled(t *testing.T) {
 	for _, f := range strings.Fields(installVar(t, "CAP_FILES")) {
 		if _, err := os.Stat(filepath.Join(in.root, installVar(t, "LIBEXEC"), f)); err != nil {
 			t.Errorf("the cap's %s is gone after a refused --link-only: %v", f, err)
+		}
+	}
+}
+
+// --cap-only is for a Mac that serves on demand, so what it must not do matters as much as
+// what it does: no serving daemon, no switch that would start one, and no link.
+func TestInstallCapOnlyInstallsNothingThatServes(t *testing.T) {
+	in := install(t, "--cap-only")
+	got, err := filepath.Glob(filepath.Join(in.root, "Library", "LaunchDaemons", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(in.root, "Library", "LaunchDaemons", "com.localcode.gpucap.plist"); !slices.Equal(got, []string{want}) {
+		t.Errorf("--cap-only installed %v, want the cap's daemon alone", got)
+	}
+	in.plist(t, "com.localcode.gpucap")
+	err = filepath.WalkDir(in.root, func(path string, _ fs.DirEntry, err error) error {
+		if name := filepath.Base(path); name == "serve.on" || name == "serve.log" || name == "link.log" {
+			t.Errorf("--cap-only made %s", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := runInstall(t, in.root, []string{"--cap-only"}); again.err != nil {
+		t.Errorf("a second --cap-only: %v\n%s", again.err, again.out)
+	}
+}
+
+// It raises the cap to a node's reserve, so it asks what the full install asks; and over an
+// installed link it would drop that daemon's script, so it refuses and leaves it.
+func TestInstallCapOnlyRefuses(t *testing.T) {
+	if in := runInstall(t, testRoot(t), []string{"--cap-only"}, "LOCALCODE_NODE="); in.err == nil {
+		t.Errorf("--cap-only ran without LOCALCODE_NODE=1:\n%s", in.out)
+	}
+	in := install(t)
+	again := runInstall(t, in.root, []string{"--cap-only"})
+	if again.err == nil || !strings.Contains(again.out, "com.localcode.link is installed here") {
+		t.Fatalf("--cap-only over a full install: %v\n%s", again.err, again.out)
+	}
+	for _, f := range strings.Fields(installVar(t, "LINK_FILES")) {
+		if _, err := os.Stat(filepath.Join(in.root, installVar(t, "LIBEXEC"), f)); err != nil {
+			t.Errorf("the link's %s is gone after a refused --cap-only: %v", f, err)
 		}
 	}
 }

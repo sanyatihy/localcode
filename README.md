@@ -270,6 +270,17 @@ sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/install.sh
 applies the GPU wired cap as root, and `com.localcode.serve` serves `config/node.env` as the
 serving user bound to `0.0.0.0`. All three log to `/Library/Logs/localcode/`.
 
+A Mac that also does other work and starts the model on demand needs only the cap, which a
+restart otherwise undoes:
+
+```sh
+sudo LOCALCODE_NODE=1 ./scripts/node/install.sh --cap-only
+```
+
+That installs `com.localcode.gpucap` and nothing else: no server at boot, and nothing bound
+beyond loopback. To undo it, `sudo launchctl bootout system/com.localcode.gpucap`, then
+`sudo rm /Library/LaunchDaemons/com.localcode.gpucap.plist`, and restart.
+
 The two that run as root run copies `install.sh` puts in `/usr/local/libexec/localcode`, owned
 by root, never the checkout, which anything running as you can write. So after a pull that
 changes `link.sh`, `cap.sh`, the scripts they run or the machine file, run `install.sh` again
