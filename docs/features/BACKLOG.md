@@ -212,3 +212,17 @@ served context and not a smaller reserve; that was not tried. Promote when: real
   macOS `stat`, is skipped in every pull request's checks and runs only on a Mac. A macOS job
   running `make check` would hold the installer to its tests where review happens. Promote when:
   CI minutes allow a macOS runner, or the foundation's pipeline offers one.
+- **Splash with Qwen4 on the node** — Splash 1.9.1 loads the same `UD-Q4_K_M` file
+  `config/node-qwen4.env` serves, with a 0.79 GB drafter; its release notes claim 299 tok/s of
+  decode and 5,947 of prefill on a 32-core 36 GB M5 Max, against about 100 and 1,200 measured
+  here on llama.cpp, and it releases its memory after ten idle minutes. Vendor figures, none
+  taken here. It now takes `--port`, so 0063's forwarder is not needed. The owner deferred it
+  on 2026-12-21, putting quality and memory before speed. Promote when: Qwen4's speed is what
+  limits real work, or the owner asks; re-plan 0063 first, which was written for 1.0 and 27B.
+- **A smaller Q4 of Qwen4** — ISTA-DASLab's GSQ-RCO `Q4_K_S` takes 19.4 GB on the GPU, against
+  about 22 for `UD-Q4_K_M`, and its publisher scores it level with the unquantised model.
+  Promote when: the node runs short of memory with the model loaded, and a
+  suite exists that Qwen4 does not pass outright, to check the claim.
+- **`screen.sh` fills with sixteen repeated words** — the ladder did too until it moved to
+  `scripts/ladderfill.py`: a model with an n-gram table on disk is never made to read it, so
+  a filled screen flatters its ingest. Promote when: a Qwen4 candidate is screened.
