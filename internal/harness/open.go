@@ -134,6 +134,11 @@ func openCodex(s Session) (Opened, error) {
 	args = append(args, set("model_providers.localcode", fmt.Sprintf(
 		`{name="localcode", base_url=%s, wire_api="responses"}`, strconv.Quote(s.Endpoint+"/v1")))...)
 	args = append(args, set("model_context_window", strconv.Itoa(s.Context))...)
+	if strings.Contains(strings.ToLower(s.Model), "qwen4") {
+		// The user's own default is often `medium`, and Qwen4 answers that with HTTP 400: it
+		// takes low, high and xhigh. High is what it does when nothing is asked.
+		args = append(args, set("model_reasoning_effort", `"high"`)...)
+	}
 	if s.Search {
 		args = append(args, set("mcp_servers.exa", fmt.Sprintf(`{url=%s}`, strconv.Quote(SearchURL)))...)
 	}
