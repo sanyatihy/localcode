@@ -52,7 +52,7 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
 ## Tasks
 
 - [x] A patch row carries the share of hidden cases passed, and `cmd/report` shows it per config
-- [ ] One command replays the same work on a config and records time, reuse, memory and swap
+- [x] One command replays the same work on a config and records time, reuse, memory and swap
       traffic, with a named amount of memory held beside it
 - [ ] Two or three patch tasks with partial credit, held to references and near misses, that
       Qwen4 does not pass every time
