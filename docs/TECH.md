@@ -1449,6 +1449,7 @@ from disk a row at a time (`LLAMA_ARG_LAZY_MODE`), so 22 of the file's 33 GB are
 | 262,144 | nothing | 217 s | 1,096 | 74 | 28.53 | 7.0 | 0 |
 | 196,608 | a 2 GB container | 171 s | 1,042 | 68 | 27.37 | 5.1 | 0 |
 | **262,144** | a 2 GB container | 255 s | 932 | 66 | 28.51 | 7.0 | 0 |
+| 262,144, as committed | nothing, after six hours of load | 270 s | 879 | 66 | 28.47 | 6.0 | 0 |
 
 Qwen3.8 on this machine took 690 s at 131,072, logged out. A full 262,144 peaks above the
 28.1 GB Metal derives and served there once regardless; the config asks for the raised cap,
