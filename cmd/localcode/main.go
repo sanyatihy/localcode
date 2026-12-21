@@ -49,6 +49,7 @@ usage:
   localcode [flags] <harness> [args]   start the model if it is down and open a harness on
                                        it: %s. args are the harness's own
   localcode [flags] serve              start the model and keep it in this terminal
+  localcode start                      start it in the background and return when it answers
   localcode stop                       stop it, waiting for the memory back
   localcode status                     what is being served, if anything
   localcode --help
@@ -71,10 +72,12 @@ type opts struct {
 	checkout string
 	endpoint string
 	config   string
-	noServe  bool
-	net      bool
-	sandbox  bool
-	noSearch bool
+	// configGiven is whether -config was typed, and not filled in by the machine's default.
+	configGiven bool
+	noServe     bool
+	net         bool
+	sandbox     bool
+	noSearch    bool
 }
 
 func main() {
@@ -122,7 +125,7 @@ func run(argv []string) (int, error) {
 	if _, err := loopback(server); err != nil {
 		return 2, err
 	}
-	o.endpoint = server
+	o.endpoint, o.configGiven = server, *config != ""
 	if o.config, err = resolveConfig(*config); err != nil {
 		return 2, err
 	}
@@ -144,11 +147,13 @@ func run(argv []string) (int, error) {
 	case name == "serve":
 		// Whether -config was typed, and not what the machine's own default filled in: the
 		// serving daemon refuses a config somebody asked for, not one always run here.
-		return serveServer(o.checkout, server, o.config, *config != "")
+		return serveServer(o.checkout, server, o.config, o.configGiven)
+	case name == "start":
+		return startServer(o.checkout, server, o.config, o.configGiven)
 	case name == "stop":
 		return stopServer(o.checkout, server)
 	default:
-		return 2, fmt.Errorf("%q is not a command: the commands are %s, serve, status and stop. "+
+		return 2, fmt.Errorf("%q is not a command: the commands are %s, serve, start, status and stop. "+
 			"An instruction goes to a harness, as in `localcode <harness> \"%s\"`",
 			name, harness.OpenNames(), strings.Join(args, " "))
 	}
@@ -200,7 +205,7 @@ func retired(argv []string) error {
 // first word, so `localcode serve -config other.env` parsed as `serve` and served the default,
 // saying nothing: it began downloading a model nobody had asked for.
 func misplaced(args []string) bool {
-	return len(args) > 1 && slices.Contains([]string{"serve", "status", "stop"}, args[0])
+	return len(args) > 1 && slices.Contains([]string{"serve", "start", "status", "stop"}, args[0])
 }
 
 // resolveCheckout prefers the flag, then the stamped path. It refuses rather than
@@ -389,6 +394,9 @@ func status(w io.Writer, endpoint, from string) (int, error) {
 	return 0, nil
 }
 
+// remoteAnswer is how long a model another machine says is up may take to answer from here.
+var remoteAnswer = 30 * time.Second
+
 // ensureServer starts one when nothing is serving, because requiring a second terminal is
 // the headache this command exists to remove. What it costs is printed before it is spent
 // rather than discovered afterwards: twenty seconds and most of the machine's memory are
@@ -397,24 +405,32 @@ func ensureServer(root, endpoint, config string, noServe, here bool) error {
 	if serverReachable(endpoint) == nil {
 		return nil
 	}
-	// A server on another machine is not this one's to start. Starting one here would
-	// answer a different URL on a laptop that was asked for the other machine's memory, and
-	// the command that fixes it has to be run where the model is.
-	if !here {
-		// Where a login is named, the machine has a daemon to start it by; `make serve`
-		// there would be a second, unmanaged server with the switch still absent.
-		if dest, _, _ := resolveSSHDest(); dest != "" {
-			return fmt.Errorf("no server at %s: start it with `localcode serve`, which runs on %s", endpoint, dest)
-		}
-		return fmt.Errorf("no server at %s, and it is not this machine's to start: "+
-			"run `HOST=0.0.0.0 make serve CONFIG=%s` on the machine that serves it", endpoint, config)
-	}
 	if noServe {
 		return fmt.Errorf("no server at %s, and -no-serve was given", endpoint)
 	}
+	// Another machine's model is started there and never here: this one was asked for that
+	// machine's memory. Only where a login is named, which is the owner saying it is theirs.
+	if !here {
+		if dest, path, err := resolveSSHDest(); err != nil {
+			return err
+		} else if dest == "" {
+			return fmt.Errorf("no server at %s, and it is not this machine's to start: write "+
+				"`user@host` in %s to start it from here, or run `HOST=0.0.0.0 make serve CONFIG=%s` "+
+				"on the machine that serves it", endpoint, path, config)
+		}
+		if code, err := remoteControl(endpoint, "start"); err != nil {
+			return err
+		} else if code != 0 {
+			return fmt.Errorf("the machine that serves %s could not start its model (exit %d)", endpoint, code)
+		}
+		if err := waitHealthy(endpoint, remoteAnswer, nil); err != nil {
+			return fmt.Errorf("the model was started where it is served and %s does not answer from "+
+				"here: that machine serves on its own loopback unless the port is shared: %w", endpoint, err)
+		}
+		return nil
+	}
 	fmt.Fprintf(os.Stderr, "no server at %s\n", endpoint)
-	fmt.Fprintf(os.Stderr, "starting %s — about 20s to load, ~17 GB resident while it runs\n", config)
-	fmt.Fprintf(os.Stderr, "(a first run downloads ~17 GB and takes considerably longer)\n")
+	fmt.Fprintf(os.Stderr, "starting %s; the first run downloads the model\n", config)
 
 	logPath, err := serverLog()
 	if err != nil {
@@ -430,6 +446,7 @@ func ensureServer(root, endpoint, config string, noServe, here bool) error {
 	// serve.sh resolves a relative chat-template path against its working directory, so
 	// this has to be the checkout or the server loads the model's own template instead.
 	cmd.Dir = root
+	cmd.Env = withHomebrew(os.Environ())
 	cmd.Stdout, cmd.Stderr = log, log
 	// Its own session, so the terminal's Ctrl-C reaches the agent and not the server the
 	// next session will want. It outlives this process deliberately; `localcode stop` ends it.
@@ -450,10 +467,24 @@ func ensureServer(root, endpoint, config string, noServe, here bool) error {
 	return nil
 }
 
+// withHomebrew adds Homebrew's directories to the end of PATH, where they shadow nothing.
+// `localcode start` runs over ssh from another machine, and the shell ssh gives it reads no
+// ~/.zprofile, which is where they come from everywhere else.
+func withHomebrew(env []string) []string {
+	out := slices.Clone(env)
+	for i, kv := range out {
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+			out[i] = "PATH=" + path + ":/opt/homebrew/bin:/usr/local/bin"
+			return out
+		}
+	}
+	return append(out, "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
+}
+
 func waitHealthy(endpoint string, limit time.Duration, died <-chan error) error {
 	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
-		if serverUp(endpoint) == nil {
+		if serverReachable(endpoint) == nil {
 			return nil
 		}
 		select {
@@ -524,6 +555,13 @@ var serveDaemonLoaded = func() bool {
 	return exec.Command("launchctl", "print", "system/com.localcode.serve").Run() == nil
 }
 
+// remoteConfigRefused refuses a config for a model another machine serves: that machine's own
+// SERVE_CONFIG decides, and a flag typed here would be dropped on the way without a word.
+func remoteConfigRefused(config string) error {
+	return fmt.Errorf("-config %s cannot be honoured: the machine that serves the endpoint picks "+
+		"its own, from SERVE_CONFIG in its ~/.config/localcode/localcode.env", config)
+}
+
 // serveServer starts the server the endpoint is served by. Where the serving daemon is
 // loaded the server is launchd's to start: a second one from here would find the port taken
 // and load 17 GB for nothing, so what this does is create the switch and wait for the
@@ -536,15 +574,41 @@ func serveServer(checkoutFlag, endpoint, config string, configGiven bool) (int, 
 	if here && !serveDaemonLoaded() {
 		return script(checkoutFlag, "serve.sh", config)
 	}
+	return startServer(checkoutFlag, endpoint, config, configGiven)
+}
+
+// startServer brings the model up in the background and returns once it answers, wherever
+// it is served. It is what another machine runs here, so it must not need a terminal.
+func startServer(checkoutFlag, endpoint, config string, configGiven bool) (int, error) {
+	here, err := loopback(endpoint)
+	if err != nil {
+		return 2, err
+	}
+	if here && !serveDaemonLoaded() {
+		root, err := resolveCheckout(checkoutFlag)
+		if err != nil {
+			return 2, err
+		}
+		if err := ensureServer(root, endpoint, config, false, true); err != nil {
+			return 2, err
+		}
+		return 0, nil
+	}
+	if !here {
+		if configGiven {
+			return 2, remoteConfigRefused(config)
+		}
+		if err := ensureServer("", endpoint, config, false, false); err != nil {
+			return 2, err
+		}
+		return 0, nil
+	}
 	// The daemon serves the one config its plist names. Refused rather than ignored: a
 	// "server ready" after `-config` reads as that config serving, and a measurement would
 	// carry the wrong label.
 	if configGiven {
 		return 2, fmt.Errorf("-config %s cannot be honoured: the serving daemon serves "+
 			"config/node.env and nothing else. Stop it and run scripts/serve.sh there to serve another", config)
-	}
-	if !here {
-		return remoteControl(endpoint, "serve")
 	}
 	path, err := serveSwitch()
 	if err != nil {
@@ -621,12 +685,6 @@ func remoteControl(endpoint, command string) (int, error) {
 	return 0, nil
 }
 
-// proxyAddr is where a model on another machine is served on this one. It is the address
-// every committed config, provider file and harness environment already names, so a
-// session driven against another Mac needs no configuration of its own. A var so a test
-// can take an ephemeral port rather than the one a real server holds.
-var proxyAddr = "127.0.0.1:8081"
-
 // serveRemote puts a remote endpoint on this machine's loopback for the length of the run,
 // and returns the URL to hand the harness and the function that ends it.
 //
@@ -640,11 +698,10 @@ func serveRemote(endpoint string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	ln, err := net.Listen("tcp", proxyAddr)
+	// Any free port: the harness is told the address, so nothing has to know it beforehand.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return "", nil, fmt.Errorf("something on this machine already serves %s, which is where "+
-			"%s has to be served for a sandboxed session to reach it: stop the local server with "+
-			"`localcode stop` first", proxyAddr, endpoint)
+		return "", nil, fmt.Errorf("no loopback port to serve %s on: %w", endpoint, err)
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -681,21 +738,29 @@ func repoState(repo string) (string, error) {
 // even though the boundary itself can only be exercised on the machine VISION fixes.
 var sandboxExec = "/usr/bin/sandbox-exec"
 
-// credentialRoots are the directories a session may not read, relative to the home
-// directory. Each holds credentials and nothing else, which is what makes denying it safe:
-// a directory a build also reads configuration from is not a candidate.
-var credentialRoots = []string{".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains"}
+// credentialRoots are what a session may not read, relative to the home directory. The
+// directories hold credentials and nothing else, which is what makes denying them safe: one a
+// build also reads configuration from is not a candidate. ~/.zshrc is the exception, because
+// it is where a shell's exported keys are written down; the environment a session inherits
+// already has what that file set.
+var credentialRoots = []string{".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains", ".zshrc"}
 
 // deniedRead resolves the credential roots against home. Home is resolved once and the
 // roots built from it, rather than each root resolved in turn: a root this machine has not
-// created yet still has to be denied for the day it is.
+// created yet still has to be denied for the day it is. One that is a link is denied where
+// it leads as well, since seatbelt matches the path it resolves to and a dotfile is often a
+// link into a repository.
 func deniedRead(home string) []string {
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {
 		home = resolved
 	}
 	out := make([]string, 0, len(credentialRoots))
 	for _, r := range credentialRoots {
-		out = append(out, filepath.Join(home, filepath.FromSlash(r)))
+		p := filepath.Join(home, filepath.FromSlash(r))
+		out = append(out, p)
+		if target, err := filepath.EvalSymlinks(p); err == nil && target != p {
+			out = append(out, target)
+		}
 	}
 	return out
 }

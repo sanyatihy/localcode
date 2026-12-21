@@ -57,7 +57,9 @@ func (c *ClaudeCode) Drive(ctx context.Context, r eval.Run) error {
 // ~/.config/localcode/claude-code.env when it exists (0064's rule: the repository holds
 // defaults, what one machine runs is its state). Same syntax, and a variable set in both
 // takes the machine's value, since the harness reads the last entry of a name.
-func EnvFromFile(path string) ([]string, error) {
+func EnvFromFile(path string) ([]string, error) { return envFromFile(path, os.Environ()) }
+
+func envFromFile(path string, parent []string) ([]string, error) {
 	vars, err := parseEnvFile(path)
 	if err != nil {
 		return nil, err
@@ -72,7 +74,7 @@ func EnvFromFile(path string) ([]string, error) {
 		}
 	}
 	var env []string
-	for _, kv := range os.Environ() {
+	for _, kv := range parent {
 		if name, _, ok := strings.Cut(kv, "="); ok && isAgentVar(name) {
 			continue
 		}
