@@ -34,6 +34,10 @@ the model if it is down and open that harness on it, unchanged.
   account, `-continue`, `-resume`, `-fork`, `-sessions`, `-ceiling` and `-calls`: 0022, 0023,
   0025, 0027, 0036, 0038 and 0039's outcomes. `chainrun.sh`, its fixture and `cmd/prefixlog` go with
   them; 0070's replay takes over what they measured.
+- **The sandbox is an option.** `localcode -sandbox <harness>` holds a session's writes to its
+  project and its network to loopback, as sessions are held today; `-net` still opens the
+  network. It is off by default, because each harness asks for itself when somebody watches.
+  Rejected: dropping it, since Pi documents that it has none and the node runs agents unwatched.
 - **A removed flag says so.** It exits 2 and names the harness's own way to do it, rather
   than reading as a prompt.
 - **One long job first.** Compaction by Claude Code on this model is untested. Before anything
@@ -50,17 +54,15 @@ Changed: `cmd/localcode`, `internal/chain`, `internal/transcript`, `internal/har
 - [ ] A job that outgrows the served context finishes through Claude Code's own compaction on
       Qwen4, unattended, and TECH records what it cost
 - [ ] `localcode claude`, `localcode pi` and `localcode codex` start the model and open the
-      harness on it, covered by tests, and each completes a task on the node
+      harness on it, with and without `-sandbox`, covered by tests, and each completes a task
+      on the node
 - [ ] Chains, budgets, hooks and their flags are gone, a removed flag names its replacement,
       and the scripts and packages only they used go too
 - [ ] VISION, README and TECH describe a launcher, and VISION's paragraph on the driver goes
 
 ## Open questions
 
-- [ ] 2026-12-21 · The sandbox goes with the sessions it wraps, unless the owner wants it kept.
-      It holds a session to its project's files and to loopback, which matters most for an
-      unattended run. (a) Drop it and rely on each harness's own permissions; (b) keep it as
-      `localcode -sandbox <harness>`, off by default, for about 300 lines. Leaning: (b), since
-      Pi has no sandbox of its own documented here and the node is where agents run unwatched.
+- [x] 2026-12-21 · Does the sandbox go with the sessions it wraps? Answered 2026-12-21: it
+      stays as an option, off by default (Design).
 
 ## Log
