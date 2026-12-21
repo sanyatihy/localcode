@@ -14,6 +14,7 @@
 #
 #   sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/install.sh
 #   sudo MACHINE=config/machine.json ./scripts/node/install.sh --link-only
+#   sudo LOCALCODE_NODE=1 ./scripts/node/install.sh --cap-only
 #
 # --link-only installs the link daemon and nothing else, which is what the laptop end of the
 # cable needs: it loses its address on a replug too, and `networksetup` cannot manage that
@@ -39,18 +40,21 @@ LIBEXEC=/usr/local/libexec/localcode
 LINK_FILES="scripts/node/link.sh"
 CAP_FILES="scripts/node/cap.sh scripts/lib.sh scripts/gpuraise.sh scripts/gpulimit.sh"
 
-LINK_ONLY=0
+# Which daemons this run installs. --cap-only is a Mac that raises the GPU cap at every boot
+# and starts its server on demand: no serving daemon, and nothing bound beyond loopback.
+LINK=1 CAP=1 SERVER=1
 case "${1:-}" in
-  --link-only) LINK_ONLY=1 ;;
+  --link-only) CAP=0 SERVER=0 ;;
+  --cap-only) LINK=0 SERVER=0 ;;
   "") ;;
-  *) echo "install: unknown argument: $1 (only --link-only)" >&2; exit 2 ;;
+  *) echo "install: unknown argument: $1 (only --link-only or --cap-only)" >&2; exit 2 ;;
 esac
 
 # The full install takes over the machine: the GPU cap leaves the system side a node's
 # reserve rather than a desk's, and the server starts at boot and is restarted when it fails.
 # Neither belongs on a machine anyone works at, and neither is undone by a reboot. An address
 # on an interface ruins nothing, so --link-only does not ask.
-[ "$LINK_ONLY" = 1 ] || [ "${LOCALCODE_NODE:-}" = "1" ] || {
+[ "$CAP" = 0 ] || [ "${LOCALCODE_NODE:-}" = "1" ] || {
   echo "install: this caps the GPU and serves the model at every boot, which is a dedicated node's" >&2
   echo "         configuration and would take over a machine somebody works at. Set LOCALCODE_NODE=1" >&2
   echo "         on the node to confirm that is what this machine is, or pass --link-only." >&2
@@ -144,9 +148,15 @@ as_uid() { # uid cmd...
 
 # A machine running the full install keeps it: --link-only builds LIBEXEC with the link's files
 # alone, which would delete the cap's script and machine file from under its daemon.
-if [ "$LINK_ONLY" = 1 ] && [ -e "$R/Library/LaunchDaemons/com.localcode.gpucap.plist" ]; then
+if [ "$CAP" = 0 ] && [ -e "$R/Library/LaunchDaemons/com.localcode.gpucap.plist" ]; then
   echo "install: com.localcode.gpucap is installed here, so this machine takes the full install;" >&2
   echo "         run this without --link-only, with LOCALCODE_NODE=1" >&2
+  exit 2
+fi
+# The same the other way: --cap-only would delete the link's script from under its daemon.
+if [ "$LINK" = 0 ] && [ -e "$R/Library/LaunchDaemons/com.localcode.link.plist" ]; then
+  echo "install: com.localcode.link is installed here, so --cap-only would drop the script it runs;" >&2
+  echo "         run this without --cap-only, or remove that daemon first" >&2
   exit 2
 fi
 
@@ -157,7 +167,7 @@ ASKED_PATH="${SERVE_PATH:-}"
 SERVE_USER=""
 SERVE_HOME=""
 SERVE_PATH=""
-if [ "$LINK_ONLY" = 0 ]; then
+if [ "$SERVER" = 1 ]; then
   # SUDO_USER is who ran sudo, which on the node is the serving user. Named rather than
   # assumed when it is not: the daemon reads the weights out of this user's cache.
   SERVE_USER="${ASKED_USER:-${SUDO_USER:-}}"
@@ -268,8 +278,9 @@ if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; the
   exit 2
 fi
 NEW_LIBEXEC=$(mktemp -d "$(dirname "$R$LIBEXEC")/.localcode.XXXXXX")
-root_files="$LINK_FILES"
-[ "$LINK_ONLY" = 1 ] || root_files="$root_files $CAP_FILES"
+root_files=""
+[ "$LINK" = 0 ] || root_files="$LINK_FILES"
+[ "$CAP" = 0 ] || root_files="$root_files $CAP_FILES"
 for f in $root_files; do
   mkdir -p "$NEW_LIBEXEC/$(dirname "$f")"
   mode=644
@@ -287,7 +298,7 @@ chmod 644 "$NEW_LIBEXEC/config/$MACHINE_NAME"
 # scripts check again, since this is not the only way a file reaches them. -I because the
 # working directory, the checkout, would otherwise come first on root's import path; env -i
 # because Apple's python3 is a shim that DEVELOPER_DIR and its like redirect.
-link=$(/usr/bin/env -i /usr/bin/python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" "$LINK_ONLY" <<'PY'
+link=$(/usr/bin/env -i /usr/bin/python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" "$(( 1 - CAP ))" <<'PY'
 import ipaddress, json, re, sys
 copy, name, link_only = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 try:
@@ -336,15 +347,16 @@ if [ -d "$LOGS" ] && ! fault=$(root_fault "$LOGS"); then
   aside="$LOGS.before-$(date +%Y%m%d%H%M%S)"
   mv "$LOGS" "$aside"
   echo "install: $LOGS $fault; moved it to $aside" >&2
-  [ "$LINK_ONLY" = 1 ] || SERVE_RELOAD=1
+  [ "$SERVER" = 0 ] || SERVE_RELOAD=1
 fi
 [ -d "$LOGS" ] || mkdir -m 755 "$LOGS"
 own root:wheel "$LOGS"
 root_alone "$LOGS"
 # Root's logs are fresh files every install: one kept could be the serving user's from when
 # the directory was theirs, held open by them, or a link to something else.
-root_logs="link.log"
-[ "$LINK_ONLY" = 1 ] || root_logs="$root_logs gpucap.log"
+root_logs=""
+[ "$LINK" = 0 ] || root_logs="link.log"
+[ "$CAP" = 0 ] || root_logs="$root_logs gpucap.log"
 for log in $root_logs serve.log; do
   if [ -d "$LOGS/$log" ] && [ ! -L "$LOGS/$log" ]; then
     echo "install: $LOGS/$log is a directory; remove it, then run this again" >&2
@@ -359,7 +371,7 @@ done
 # The server's log is the one file the serving user owns here, made because that user cannot
 # create one. Kept across installs when it is a plain file with one link, because a server
 # left running writes to the one it opened.
-if [ "$LINK_ONLY" = 0 ]; then
+if [ "$SERVER" = 1 ]; then
   log="$LOGS/serve.log"
   if [ -L "$log" ] || { [ -e "$log" ] && { [ ! -f "$log" ] || [ "$(stat -f %l "$log")" != 1 ]; }; }; then
     rm -f "$log"
@@ -376,7 +388,7 @@ fi
 # would start a node that is stopped on purpose.
 SERVE_SWITCH=""
 FIRST_SERVE_INSTALL=0
-if [ "$LINK_ONLY" = 0 ]; then
+if [ "$SERVER" = 1 ]; then
   SERVE_SWITCH="$SERVE_HOME/.local/state/localcode/serve.on"
   grep -qF "$SERVE_SWITCH" "$R/Library/LaunchDaemons/com.localcode.serve.plist" 2>/dev/null ||
     FIRST_SERVE_INSTALL=1
@@ -396,8 +408,10 @@ fi
 
 # The link first: an address the laptop can reach is what makes a failure of either of the
 # others visible from anywhere but the node's own console, which it does not have.
-LABELS="com.localcode.link com.localcode.gpucap com.localcode.serve"
-[ "$LINK_ONLY" = 0 ] || LABELS="com.localcode.link"
+LABELS=""
+[ "$LINK" = 0 ] || LABELS="com.localcode.link"
+[ "$CAP" = 0 ] || LABELS="$LABELS com.localcode.gpucap"
+[ "$SERVER" = 0 ] || LABELS="$LABELS com.localcode.serve"
 
 [ -z "$R" ] || mkdir -p "$R/Library/LaunchDaemons"
 PLIST_STAGE=$(mktemp -d /tmp/localcode-plist.XXXXXX)
@@ -448,8 +462,6 @@ for label in $LABELS; do
   echo "install: installed $dst" >&2
 done
 
-echo "install: the link is $LINK_IF at $LINK_ADDR, from $ROOT_MACHINE; it reconciles every 30 s" >&2
-if [ "$LINK_ONLY" = 0 ]; then
-  echo "install: the cap applies at boot; check /Library/Logs/localcode/gpucap.log now" >&2
-  echo "install: the server logs to /Library/Logs/localcode/serve.log" >&2
-fi
+[ "$LINK" = 0 ] || echo "install: the link is $LINK_IF at $LINK_ADDR, from $ROOT_MACHINE; it reconciles every 30 s" >&2
+[ "$CAP" = 0 ] || echo "install: the cap applies at boot; check /Library/Logs/localcode/gpucap.log now" >&2
+[ "$SERVER" = 0 ] || echo "install: the server logs to /Library/Logs/localcode/serve.log" >&2

@@ -87,6 +87,37 @@ func TestGpuraiseDifferentValueOverASetCapIsRefused(t *testing.T) {
 	}
 }
 
+// A cap that cannot be read is a cap no raise can be checked against. The script is run from
+// a copy with no gpulimit.sh beside it, which is what an incomplete install leaves root.
+func TestGpuraiseRefusesWhenTheCapCannotBeRead(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("iogpu.wired_limit_mb is a macOS sysctl, and the script refuses elsewhere")
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"gpuraise.sh", "lib.sh"} {
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "scripts", name), body, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path, sudoLog := stubPATH(t, "38654705664", "0")
+	cmd := exec.Command(filepath.Join(dir, "scripts", "gpuraise.sh"), "30720")
+	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+path, "RESERVE_GB=6")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "could not be read") {
+		t.Errorf("a raise over an unreadable cap was not refused: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(sudoLog); !os.IsNotExist(err) {
+		t.Error("it shelled out to sudo with nothing to check the raise against")
+	}
+}
+
 // serveConfig writes a config with the fields serve.sh requires, plus whatever a case adds.
 func serveConfig(t *testing.T, dir, extra string) string {
 	t.Helper()

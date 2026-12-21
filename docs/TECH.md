@@ -177,8 +177,9 @@ it; a tree an interrupted install left is removed and rebuilt. Every directory a
 copies and the logs must be root's, writable by nobody else by mode or ACL, with a readable
 ACL, and not a symlink, or `install.sh` refuses; a group-writable `/Library/Logs` is refused
 too, since launchd reopens each log by path at every launch. The serving user must not be
-uid 0, and `--link-only` refuses a machine with `com.localcode.gpucap` installed, whose files
-it would drop. A reserve that is not a whole number from 0 to 1024 GiB, an interface that is
+uid 0. `--cap-only` installs the cap's daemon alone, for a Mac that serves on demand, and
+refuses a machine with the link installed, and `--link-only` refuses one with
+`com.localcode.gpucap`: each would drop the other's files. A reserve that is not a whole number from 0 to 1024 GiB, an interface that is
 not an interface name, or an address that is not IPv4 is refused by `install.sh` and again by
 `cap.sh`, `reserve_gb` and `link.sh`, because bash arithmetic runs a command substitution
 inside an array subscript; `reserve_gb` returns plain decimal. A pull reaches root only when
