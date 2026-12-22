@@ -65,7 +65,7 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
       thinking does not end the session
 - [x] The graded tasks' hidden tests share no name with an answer, the sheet's first stage turns
       on reading order alone, and a stage may reply at the length the harnesses may
-- [ ] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
+- [x] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
       three harnesses, with what each comparison decides
 
 ## Log
