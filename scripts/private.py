@@ -30,7 +30,8 @@ PLACEHOLDER_HOMES = {"x", "you", "me", "user", "runner", "linuxbrew", "Shared"}
 PRIVATE = [ipaddress.ip_network(n) for n in
            ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")]
 DOCUMENTED = [ipaddress.ip_network(n) for n in
-              ("10.99.0.0/24",   # the retired cable between the laptop and the node, docs/data and 0056
+              ("10.99.1.0/24",   # the Thunderbolt bridge between the laptop and the node, README
+               "10.99.0.0/24",   # the retired cable between the laptop and the node, docs/data and 0056
                "10.0.0.5/32")]   # the example a sandbox rule is shown refusing, TECH
 
 

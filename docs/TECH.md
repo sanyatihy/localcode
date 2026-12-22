@@ -80,8 +80,11 @@ which is `config/agent.env` at 49,152 with the projector off. What the plan firs
 24 GB M5 Pro that might not carry Q4_K_M at 32,768, is not this machine: it fills 163,840
 with 5.81 GB of cap to spare, and what stops it there is ingest time — see
 [the node's envelope](#the-nodes-envelope-measured-on-the-node). The laptop reaches it
-over Tailscale alone: `~/.config/localcode/endpoint` and `~/.config/localcode/ssh` on the
-laptop name its tailnet address, and no cable or link daemon joins the two (0075). Both lids
+over Tailscale: `~/.config/localcode/endpoint` and `~/.config/localcode/ssh` on the laptop
+name its tailnet address. When Tailscale is down, a Thunderbolt bridge is the fallback, with
+manual addresses that `networksetup` keeps and no daemon: SSH answers over it, and an SSH
+tunnel brings the model from the node's loopback to the laptop's, measured 2026-12-22. The USB
+link and its daemon are gone (0075). Both lids
 closed and reopened on 2026-09-14 left the node awake: its power log shows no sleep after
 preparation, and `disablesleep` held.
 

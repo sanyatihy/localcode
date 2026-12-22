@@ -185,7 +185,8 @@ Nothing authenticates, so serve only on a network you trust.
 
 A Mac kept only to serve: no desk, lid closed, reachable by SSH, set up by running the
 scripts below in order. Each one is re-runnable and skips what is already done. The node
-here is an M5 Max with 36 GB that the laptop reaches over Tailscale; it serves
+here is an M5 Max with 36 GB that the laptop reaches over Tailscale, or over a Thunderbolt
+cable when Tailscale is down; it serves
 [`config/node.env`](config/node.env) at 49,152 tokens.
 
 **0. What macOS will not let a script do.** Do these once, at the machine:
@@ -313,6 +314,19 @@ localcode stop      # over SSH: removes the switch, waits for the node's memory 
 localcode status    # nothing serving
 localcode start     # puts the switch back, waits for the model to answer
 ```
+
+When Tailscale is down, the Thunderbolt bridge is the fallback. Each Mac's Thunderbolt Bridge
+service holds a manual address, the laptop `10.99.1.1` and the node `10.99.1.2`, set once with
+`networksetup -setmanual "Thunderbolt Bridge" <address> 255.255.255.0` and kept without a
+daemon. The model listens on the node's loopback alone, so a tunnel brings it to the laptop's:
+
+```sh
+ssh -f -N -L 18081:127.0.0.1:8081 <user>@10.99.1.2
+localcode -endpoint http://127.0.0.1:18081 -no-serve claude
+```
+
+`-no-serve` because nothing on the laptop should start a model; start the node's with
+`ssh <user>@10.99.1.2 localcode start` first.
 
 Both run the node's own `~/.local/bin/localcode` over `ssh -o BatchMode=yes`, so the key from
 step 0 is what authorises them and a missing key is an error rather than a prompt. Without

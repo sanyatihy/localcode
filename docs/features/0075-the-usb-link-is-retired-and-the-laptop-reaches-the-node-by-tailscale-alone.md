@@ -45,7 +45,7 @@ Files: `scripts/node/{install.sh,bootstrap.sh,link.sh,com.localcode.link.plist}`
 - [x] `link.sh`, its plist, `--link-only`, the link daemon in `install.sh`, `bootstrap.sh`'s link
       step and the machine files' link fields are gone, and `scripts/install_test.go` covers the
       install that remains
-- [ ] README and TECH describe reaching the node by Tailscale, and by SSH and a tunnel over the
+- [x] README and TECH describe reaching the node by Tailscale, and by SSH and a tunnel over the
       Thunderbolt bridge when Tailscale is down, with the one command that removes an installed
       link daemon
 - [x] Review: the installer refuses over a link daemon it would break, `--cap-only` over a
