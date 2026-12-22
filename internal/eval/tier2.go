@@ -122,6 +122,9 @@ func Tier2From(t *Task) (Tier2Task, error) {
 	if t.Kind != "patch" || t.Patch == nil {
 		return Tier2Task{}, fmt.Errorf("%s: only a patch fixture can be driven as tier 2", t.ID)
 	}
+	if len(t.Patch.Stages) > 0 {
+		return Tier2Task{}, fmt.Errorf("%s: a staged task is asked a stage at a time, and tier 2 asks once", t.ID)
+	}
 	if t.Tier2 == nil || t.Tier2.AnswerName == "" {
 		return Tier2Task{}, fmt.Errorf("%s: no tier2.answer_name, so the instruction cannot name a file", t.ID)
 	}
@@ -269,10 +272,8 @@ func RunTier2(ctx context.Context, d Driver, t Tier2Task, c Conditions) (Result,
 
 	// Written back unconditionally, so a harness that left a file of this name behind is
 	// scored against the fixture's test rather than its own.
-	if t.Module != nil {
-		if err := dropTests(work); err != nil {
-			return res, work, fmt.Errorf("clear the harness's own tests: %w", err)
-		}
+	if err := dropTests(work); err != nil {
+		return res, work, fmt.Errorf("clear the harness's own tests: %w", err)
 	}
 	if _, err := stageTest(t, work); err != nil {
 		return res, work, err
@@ -396,8 +397,15 @@ func denyNetwork(name string, args []string) (string, []string, func()) {
 	if err != nil {
 		return name, args, nothing
 	}
-	const policy = "(version 1)\n(allow default)\n(deny network*)\n" +
-		"(allow network* (local ip) (remote ip \"localhost:*\"))\n"
+	// Writes are held to the temporary directories the module and the build are in and the
+	// toolchain's caches: what is graded is code a model wrote, and a harness ran it with its
+	// permission prompts off.
+	home, _ := os.UserHomeDir()
+	policy := "(version 1)\n(allow default)\n(deny network*)\n" +
+		"(allow network* (local ip) (remote ip \"localhost:*\"))\n" +
+		"(deny file-write*)\n" +
+		"(allow file-write* (subpath \"/private/var/folders\") (subpath \"/private/tmp\") (subpath \"/dev\")" +
+		fmt.Sprintf(" (subpath %q) (subpath %q))\n", filepath.Join(home, "Library", "Caches"), filepath.Join(home, ".cache"))
 	if _, err := f.WriteString(policy); err != nil {
 		_ = f.Close()
 		_ = os.Remove(f.Name())

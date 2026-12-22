@@ -424,7 +424,10 @@ func (c *Client) runStages(ctx context.Context, t *Task, s Sampling, thinking *b
 		total.DecodeMeasured = total.DecodeMeasured && res.DecodeMeasured
 		decodeSeconds += res.DecodeSeconds
 		total.Throttled = total.Throttled || res.Throttled
-		total.SpeedLimit = max(total.SpeedLimit, res.SpeedLimit)
+		// The lower the speed limit, the harder the cap: the task carries its stages' hardest.
+		if res.SpeedLimit > 0 && (total.SpeedLimit == 0 || res.SpeedLimit < total.SpeedLimit) {
+			total.SpeedLimit = res.SpeedLimit
+		}
 		if err != nil || res.Outcome != Pass {
 			total.Outcome, total.Detail = res.Outcome, truncate(fmt.Sprintf("stage %d: %s", i+1, res.Detail), 200)
 			total.DecodeMeasured = false

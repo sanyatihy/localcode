@@ -116,6 +116,7 @@ func grade(ctx context.Context, dir string, cases int, budget time.Duration, fla
 	passed := 0
 	if cases > 0 {
 		out, passed = readTestEvents(out)
+		passed = min(passed, cases)
 	}
 	switch {
 	case err == nil:

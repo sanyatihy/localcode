@@ -53,14 +53,36 @@ type tally struct {
 	wall, out, in float64 // in is what was ingested, a reused prefix left out
 	share         float64
 	shares        int
+	tasks         []string // which tasks it ran, so that two passes are only compared like for like
+	swapped       bool     // a run of it measured the pager, and its time is no reading
 }
 
-func (a *agg) byPass(f func(*tally) float64) []float64 {
+func (a *agg) byPass(f func(*tally) float64, clean bool) []float64 {
 	var out []float64
 	for _, rep := range slices.Sorted(maps.Keys(a.passes)) {
-		out = append(out, f(a.passes[rep]))
+		if p := a.passes[rep]; !clean || !p.swapped {
+			out = append(out, f(p))
+		}
 	}
 	return out
+}
+
+// sameTasks is whether every pass of both sides ran the same tasks. A pass that missed one
+// is shorter for that, and comparing its total with a whole one measures the gap.
+func sameTasks(sides ...*agg) bool {
+	want := ""
+	for i, a := range sides {
+		for _, p := range a.passes {
+			got := strings.Join(slices.Sorted(slices.Values(p.tasks)), ",")
+			if i == 0 && want == "" {
+				want = got
+			}
+			if got != want {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // credit is each pass's mean share of the hidden cases, in points of a hundred.
@@ -77,19 +99,23 @@ func (a *agg) credit() []float64 {
 // against states what a differs from base in, by the pass, and calls level what it does not:
 // with a few passes a side, ranges that overlap are no difference at all.
 func against(a, base *agg) string {
+	if !sameTasks(a, base) {
+		return "not compared: the passes do not all hold the same tasks"
+	}
 	var parts []string
 	if x, y := a.credit(), base.credit(); len(x) > 0 && len(y) > 0 {
 		parts = append(parts, verdict("hidden cases", x, y, fmt.Sprintf("%+.0f points", meanF(x)-meanF(y))))
 	}
 	for _, m := range []struct {
-		name string
-		of   func(*tally) float64
+		name  string
+		of    func(*tally) float64
+		clean bool // a pass that swapped is left out, as its time measured the pager
 	}{
-		{"wall", func(t *tally) float64 { return t.wall }},
-		{"generated", func(t *tally) float64 { return t.out }},
-		{"ingested", func(t *tally) float64 { return t.in }},
+		{"wall", func(t *tally) float64 { return t.wall }, true},
+		{"generated", func(t *tally) float64 { return t.out }, false},
+		{"ingested", func(t *tally) float64 { return t.in }, false},
 	} {
-		x, y := a.byPass(m.of), base.byPass(m.of)
+		x, y := a.byPass(m.of, m.clean), base.byPass(m.of, m.clean)
 		if meanF(y) > 0 {
 			parts = append(parts, verdict(m.name, x, y, fmt.Sprintf("×%.2f", meanF(x)/meanF(y))))
 		}
@@ -268,6 +294,8 @@ func run(args []string, stdout, stderr *os.File) error {
 			a.passes[r.Repeat] = pass
 		}
 		pass.wall += r.WallSeconds
+		pass.tasks = append(pass.tasks, r.TaskID)
+		pass.swapped = pass.swapped || (r.MemMeasured && r.SwapDeltaMB > swapSlackMB)
 		pass.out += float64(r.CompletionTokens)
 		pass.in += float64(r.PromptTokens)
 		// A harness's row is read off the server's counters, whose prompt count has the reused

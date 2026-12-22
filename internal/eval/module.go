@@ -41,6 +41,13 @@ func copyTree(tree, dir string) ([]string, error) {
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
 		}
+		// The grader runs outside the harness's sandbox, so a link the harness left in the
+		// module would carry this write wherever it points.
+		for at := name; at != "."; at = filepath.Dir(at) {
+			if info, err := os.Lstat(filepath.Join(dir, at)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("%s is a link, and the module's own file goes there", at)
+			}
+		}
 		wrote = append(wrote, name)
 		return os.WriteFile(to, body, 0o644)
 	})

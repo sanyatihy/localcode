@@ -25,8 +25,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sanyatihy/localcode/internal/build"
@@ -150,7 +152,10 @@ func run(args []string, stdout, stderr *os.File) error {
 		return err
 	}
 
-	ctx := context.Background()
+	// An interrupt cancels the run, so the harness's process group is ended rather than left
+	// running outside the terminal's.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	// Asked rather than told: the profile a run declares is a human's claim, and a harness
 	// driven below its floor fails in a way that reads as the model answering badly. A

@@ -608,3 +608,33 @@ func TestAModuleIsGradedByItsHiddenTestsAlone(t *testing.T) {
 		}
 	}
 }
+
+// A staged task is asked a stage at a time, which a harness given one instruction never is.
+func TestTier2RefusesAStagedTask(t *testing.T) {
+	task := &Task{ID: "s", Kind: "patch", Messages: []Message{{Role: "user", Content: "fix {{BODY}}"}},
+		Patch: &Patch{Stages: []Stage{{Run: "^TestStage1$"}}}, Tier2: &Tier2Spec{AnswerName: "a.go"}}
+	if _, err := Tier2From(task); err == nil {
+		t.Error("a staged task was driven with its first stage's instruction and graded on all of them")
+	}
+}
+
+// The grader runs outside the harness's sandbox, so a link left in the module must not carry
+// a hidden test anywhere else.
+func TestAHiddenTestIsNotWrittenThroughALink(t *testing.T) {
+	tree, work, elsewhere := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tree, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, "a", "hidden_test.go.txt"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(work, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyTree(tree, work); err == nil {
+		t.Error("a hidden test was written through a link")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("the link's target was written to: %v", entries)
+	}
+}

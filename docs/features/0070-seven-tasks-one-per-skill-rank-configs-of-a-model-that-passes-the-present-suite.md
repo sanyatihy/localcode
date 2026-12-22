@@ -67,6 +67,9 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
       on reading order alone, and a stage may reply at the length the harnesses may
 - [x] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
       three harnesses, with what each comparison decides
+- [x] Review: the grader confines writes, a harness's process group ends with it or an interrupt,
+      no hidden test is written through a link or counted past its cases, tier 2 refuses a staged
+      task, and the report compares whole passes and leaves a swapped one out of time
 
 ## Log
 - 2026-12-21 · The owner's rule: a suite Qwen4 can complete is not hard enough. Tasks are now

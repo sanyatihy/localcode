@@ -62,6 +62,9 @@ func TestTheGraderIsWrappedWhereItCanBeAndRunsPlainWhereItCannot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !strings.Contains(string(body), "(deny file-write*)") {
+			t.Fatalf("the profile must confine writes: %s", body)
+		}
 		if !strings.Contains(string(body), "(deny network*)") {
 			t.Fatalf("the profile must deny the network: %s", body)
 		}

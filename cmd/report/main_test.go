@@ -364,3 +364,23 @@ func reported(t *testing.T, args []string, rows ...eval.Row) string {
 	}
 	return got
 }
+
+// Passes are compared only like for like, and a pass that swapped has no time worth reading.
+func TestReportComparesWholePassesAndLeavesASwappedOneOutOfTime(t *testing.T) {
+	row := func(config, task string, rep int, wall, swap float64) eval.Row {
+		return eval.Row{Config: config, TaskID: task, Repeat: rep, Outcome: eval.Pass, WallSeconds: wall,
+			CompletionTokens: 10, MemMeasured: true, SwapDeltaMB: swap}
+	}
+	short := reported(t, []string{"-baseline", "x"},
+		row("x", "a", 0, 10, 0), row("x", "b", 0, 100, 0), row("x", "a", 1, 10, 0), row("x", "b", 1, 100, 0),
+		row("y", "a", 0, 10, 0), row("y", "a", 1, 10, 0))
+	if !strings.Contains(short, "vs x: not compared") {
+		t.Errorf("passes of one task were set against passes of two:\n%s", short)
+	}
+	swapped := reported(t, []string{"-baseline", "x"},
+		row("x", "a", 0, 300, 0), row("x", "a", 1, 310, 0),
+		row("y", "a", 0, 100, 0), row("y", "a", 1, 105, 0), row("y", "a", 2, 500, 900))
+	if !strings.Contains(swapped, "wall ×0.34") {
+		t.Errorf("a pass that swapped moved the time:\n%s", swapped)
+	}
+}

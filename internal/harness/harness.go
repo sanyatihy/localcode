@@ -40,7 +40,12 @@ func run(ctx context.Context, r eval.Run, name string, env []string, args ...str
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if cmd.Process != nil {
+		// A command it started in the background would run on under grading and the next run.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("%s was stopped: %w", name, ctx.Err())
 		}
