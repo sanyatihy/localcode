@@ -1,9 +1,9 @@
 ---
 id: 0075
 title: The USB link is retired: the laptop reaches the node by Tailscale, and by the Thunderbolt bridge when that is down
-status: Draft
+status: Submitted
 created: 2026-12-22
-submitted:
+submitted: 2026-12-22
 needs:
 ---
 
