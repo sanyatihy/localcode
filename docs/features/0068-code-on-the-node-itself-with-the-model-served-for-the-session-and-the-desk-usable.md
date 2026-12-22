@@ -1,7 +1,7 @@
 ---
 id: 0068
 title: Code on the node itself, with the model served for the session and the desk usable
-status: Draft
+status: Dropped
 created: 2026-09-25
 submitted:
 needs: 0067
@@ -51,3 +51,4 @@ Files: `cmd/localcode/main.go`, `scripts/lib.sh`, `scripts/node/serve.sh`,
 - [ ] A chain of real work completes on the desk at that ceiling while the editor and browser are in use
 
 ## Log
+- 2026-12-22 — dropped: Its premise is gone: the owner works on the node remotely, never at its desk, and on-demand serving and the node's shared limits were delivered by 0071, 0073, 0074 and 0070. Stopping the model when a session ends moves to BACKLOG

@@ -1,7 +1,7 @@
 ---
 id: 0067
 title: Name a Mac's localcode role in one file, and let a node become a desk
-status: Draft
+status: Dropped
 created: 2026-09-25
 submitted:
 needs:
@@ -61,3 +61,4 @@ Files: `scripts/node/bootstrap.sh`, `scripts/node/prepare.sh`, `scripts/node/ins
 - [ ] The node is reverted and bootstrapped as a workstation, a second run changes nothing, and README and TECH describe both roles
 
 ## Log
+- 2026-12-22 — dropped: mac-iac does not run localcode's scripts (its VISION), and the node stays a node. What remains real, the laptop's leftover link daemon, is 0075
