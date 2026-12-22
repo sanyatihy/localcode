@@ -61,7 +61,7 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
       Qwen4 does not pass every time
 - [x] `cmd/tier2` compares Claude Code, Pi and Codex on a task of several files, in
       alternating runs, by hidden cases, time and tokens
-- [ ] A Pi or Claude Code session's reply may take a quarter of the served context, so long
+- [x] A Pi or Claude Code session's reply may take a quarter of the served context, so long
       thinking does not end the session
 - [ ] The graded tasks' hidden tests share no name with an answer, the sheet's first stage turns
       on reading order alone, and a stage may reply at the length the harnesses may

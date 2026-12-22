@@ -321,9 +321,11 @@ to stop.
 
 What this machine runs the harness with that the committed file does not goes in
 `~/.config/localcode/claude-code.env`, applied over
-[`harness/claude-code/claude-code.env`](harness/claude-code/claude-code.env): for example
-`CLAUDE_CODE_MAX_OUTPUT_TOKENS="16384"` where the served model can afford a longer reply. The
-repository holds defaults; a setting one machine runs is that machine's state.
+[`harness/claude-code/claude-code.env`](harness/claude-code/claude-code.env). `localcode`
+gives Claude Code and Pi a quarter of the served context for one reply, because a thinking
+model's reasoning counts against it; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` set in this machine's file
+overrides that for Claude Code. The repository holds defaults; a setting one machine runs is
+that machine's state.
 
 The launcher's own settings go in `~/.config/localcode/localcode.env`, in the same form.
 `SERVE_CONFIG="config/node-qwen4.env"` names the config a server started on this machine gets

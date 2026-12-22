@@ -26,8 +26,8 @@ func fakeCheckout(t *testing.T) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The two window variables are here because the launcher refuses without them: a
-	// session's budget is derived from the window the harness was declared.
+	// The two window variables are the hand-sourced flow's. The launcher derives its own, and
+	// these must not reach a session it opens.
 	env := `ANTHROPIC_BASE_URL="http://127.0.0.1:8081"` + "\n" +
 		`ANTHROPIC_AUTH_TOKEN="local"` + "\n" +
 		`CLAUDE_CODE_MAX_CONTEXT_TOKENS="45056"` + "\n" +
