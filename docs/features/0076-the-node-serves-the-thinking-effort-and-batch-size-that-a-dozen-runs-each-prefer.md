@@ -1,9 +1,9 @@
 ---
 id: 0076
 title: The node serves the thinking effort and batch size that a dozen runs each prefer
-status: Draft
+status: Submitted
 created: 2026-12-22
-submitted:
+submitted: 2026-12-22
 needs:
 ---
 
