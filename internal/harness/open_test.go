@@ -7,17 +7,26 @@ import (
 	"testing"
 )
 
-// Codex sends the user's own reasoning effort, and a model refuses one it does not have. Only
-// the model whose levels are known here is given one, and the user's arguments come after it.
-func TestCodexAsksQwen4ForAnEffortItHas(t *testing.T) {
-	const effort = `model_reasoning_effort="high"`
+// Codex and Pi send an effort of their own, and a model refuses one it does not have. Only the
+// model whose levels are known here is given one, the one the node serves, and the user's
+// arguments come after it.
+func TestCodexAndPiAskQwen4ForTheServedEffort(t *testing.T) {
 	for model, want := range map[string]bool{"Qwen4-35B-A3B-UD-Q4_K_M.gguf": true, "Qwen3.8-27B-Q4_K_M.gguf": false} {
-		o, err := openCodex(Session{Served: Served{Endpoint: "http://127.0.0.1:8081", Model: model, Context: 49152}})
+		s := Session{Served: Served{Endpoint: "http://127.0.0.1:8081", Model: model, Context: 49152}}
+		codex, err := openCodex(s)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := slices.Contains(o.Args, effort); got != want {
-			t.Errorf("%s: effort given %v, want %v", model, got, want)
+		if got := slices.Contains(codex.Args, `model_reasoning_effort="xhigh"`); got != want {
+			t.Errorf("%s: Codex given xhigh %v, want %v", model, got, want)
+		}
+		pi, err := openPi(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.Index(pi.Args, "--thinking")
+		if got := i >= 0 && pi.Args[i+1] == "xhigh"; got != want {
+			t.Errorf("%s: Pi given xhigh %v, want %v (%q)", model, got, want, pi.Args)
 		}
 	}
 }

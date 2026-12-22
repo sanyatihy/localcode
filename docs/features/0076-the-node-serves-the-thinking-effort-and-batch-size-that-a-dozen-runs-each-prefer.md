@@ -47,8 +47,13 @@ Files: `cmd/eval`, `config/node-qwen4.env`, `internal/harness/open.go`,
       run of numbered passes
 - [x] High and xhigh over `tasks/graded`, twelve alternating passes a side, and the committed
       batch and 1,024 by `scripts/replay.py`, six cold starts each, are recorded in `docs/data`
-- [ ] The node serves the winner of each, and every harness asks for the served effort, or
+- [x] The node serves the winner of each, and every harness asks for the served effort, or
       nothing changes because they are level
 - [ ] TECH records both comparisons and what each decided
 
 ## Log
+- 2026-12-23 · Both came out level by 0070's rule, and the owner chose to serve them anyway:
+  xhigh for 70% of the graded cases against 60% and fewer collapsed answers, at about 30% more
+  time; a batch of 1,024 for being faster in all six pairs. A server default effort makes the
+  template refuse `enable_thinking` false alone, so Qwen4's profile sends `reasoning_effort` off
+  with it.

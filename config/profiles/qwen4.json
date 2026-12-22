@@ -1,9 +1,12 @@
 {
   "name": "qwen4",
-  "note": "Qwen4-35B-A3B. The toggle and both sampling sets are the model card's, which are Qwen3.8's values too; that the server returns reasoning in reasoning_content is read from a reply. reasoning_effort takes off, low, high or xhigh, and the template refuses any other level.",
+  "note": "Qwen4-35B-A3B. The toggle and both sampling sets are the model card's, which are Qwen3.8's values too; that the server returns reasoning in reasoning_content is read from a reply. reasoning_effort takes off, low, high or xhigh, and the template refuses any other level. Thinking off sends reasoning_effort off too: the node serves xhigh by default (0076), and the template refuses enable_thinking false at any other effort.",
   "thinking": {
     "mechanism": "chat_template_kwarg",
-    "key": "enable_thinking"
+    "key": "enable_thinking",
+    "off": {
+      "reasoning_effort": "off"
+    }
   },
   "sampling": {
     "thinking": {
