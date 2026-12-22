@@ -24,15 +24,15 @@ more, and the laptop holds no localcode daemon.
 
 ## Design
 
-The link is removed rather than left dormant: no machine of the owner's runs it, and a
-daemon nobody runs still costs a root-owned copy, a test and setup steps. `link.sh`, its plist
-template, `install.sh --link-only` and its `LINK` daemon, `bootstrap.sh`'s link step, and the
-`link_interface` and `link_address` fields of both machine files go. `install.sh` with no
-argument installs the cap and the server, as it does on the node today without the link.
-
-The laptop's installed daemon is removed by a command the owner runs once with sudo, given in
-README and run on the laptop as the last task; it is a root-owned file, and an install script
-that deletes daemons it no longer knows would be a new power the repository does not need.
+- **The link is removed, not left dormant.** No machine of the owner's runs it, and a daemon
+  nobody runs still costs a root-owned copy, a test and setup steps. Rejected: keeping it for a
+  cable that might return, which Tailscale already covers.
+- **What goes:** `link.sh`, its plist template, `install.sh --link-only` and its link daemon,
+  `bootstrap.sh`'s link step, and the `link_interface` and `link_address` fields of both machine
+  files. `install.sh` with no argument installs the cap and the server, as the node has them.
+- **The laptop's installed daemon is removed by one command the owner runs with sudo**, given
+  in README. Rejected: an installer that deletes daemons it no longer knows, a new power over
+  root-owned files that one removal does not justify.
 
 Files: `scripts/node/{install.sh,bootstrap.sh,link.sh,com.localcode.link.plist}`,
 `scripts/install_test.go`, `config/machine.json`, `config/machine-m5max-36gb.json`,

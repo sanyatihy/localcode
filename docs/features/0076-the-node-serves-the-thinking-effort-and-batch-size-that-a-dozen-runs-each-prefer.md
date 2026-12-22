@@ -23,17 +23,20 @@ with the evidence that they are level.
 
 ## Design
 
-Effort is compared by `cmd/eval` over `tasks/graded`, high and xhigh in alternating passes on
-one server, twelve passes a side. Alternation needs passes numbered across invocations, so
-`cmd/eval` takes the number of the first pass. The batch is compared by `scripts/replay.py`,
-the committed config and `UBATCH_SIZE=1024` in turn, six cold starts each. `cmd/report` and
-0070's rule decide: a side wins only where the ranges by the pass do not overlap.
-
-Should xhigh win, it becomes what every path asks for: the served default through
-`CHAT_TEMPLATE_KWARGS` in `config/node-qwen4.env`, Codex's `model_reasoning_effort` in
-`internal/harness/open.go`, and Pi's thinking level in `harness/pi/served.js`. Should the batch
-win, `UBATCH_SIZE="1024"` goes in the same config. Each change is checked by a request that
-reads back the effort and batch the server applied.
+- **Effort is compared by `cmd/eval` over `tasks/graded`**, high and xhigh in alternating
+  passes on one server, twelve passes a side. Rejected: one side after the other, which reads
+  drift as a difference.
+- **`cmd/eval` takes the number of its first pass**, so alternating invocations make one run of
+  numbered passes that `cmd/report` can pair.
+- **The batch is compared by `scripts/replay.py`**, the committed config and `UBATCH_SIZE=1024`
+  in turn, six cold starts each.
+- **0070's rule decides:** a side wins only where the ranges by the pass do not overlap, and
+  level keeps what is served.
+- **An xhigh win changes every path that asks:** the served default through
+  `CHAT_TEMPLATE_KWARGS` in `config/node-qwen4.env`, Codex's `model_reasoning_effort` in
+  `internal/harness/open.go`, and Pi's thinking level in `harness/pi/served.js`. A batch win puts
+  `UBATCH_SIZE="1024"` in the same config. Each is checked by a request that reads back what the
+  server applied.
 
 Files: `cmd/eval`, `config/node-qwen4.env`, `internal/harness/open.go`,
 `harness/pi/served.js`, `docs/TECH.md`, `docs/data/`.
