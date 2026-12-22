@@ -7,19 +7,6 @@ submitted:
 needs:
 ---
 
-<!-- A feature is one coherent, reviewable improvement. Addition, removal, security,
-     reliability, performance and cost reductions all qualify. Prefer a substantial
-     outcome with implementation steps as tasks. Split for independent value, distinct
-     approval decisions or reviewability, not by code layer or agent count.
-     Name the benefit and an observable result before choosing implementation tasks. -->
-
-<!-- List prerequisite ids in `needs:` only when this work cannot start until their
-     implementation is merged. Leave it empty for independent work.
-     Depend on an API, schema or decision you must build on. Shared files alone do not
-     create a dependency; incompatible decisions or a shared number allocation can.
-     `status: Submitted` on a working branch records a submission, not integration. -->
-
-
 ## Problem
 
 The laptop reaches the node over Tailscale, and the USB link between them is dead: the
