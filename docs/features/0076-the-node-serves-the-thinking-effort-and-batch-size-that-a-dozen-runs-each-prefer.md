@@ -45,7 +45,7 @@ Files: `cmd/eval`, `config/node-qwen4.env`, `internal/harness/open.go`,
 
 - [x] `cmd/eval` numbers its passes from a given first one, so alternating invocations make one
       run of numbered passes
-- [ ] High and xhigh over `tasks/graded`, twelve alternating passes a side, and the committed
+- [x] High and xhigh over `tasks/graded`, twelve alternating passes a side, and the committed
       batch and 1,024 by `scripts/replay.py`, six cold starts each, are recorded in `docs/data`
 - [ ] The node serves the winner of each, and every harness asks for the served effort, or
       nothing changes because they are level
