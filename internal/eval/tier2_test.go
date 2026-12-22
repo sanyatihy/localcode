@@ -622,10 +622,11 @@ func TestTier2RefusesAStagedTask(t *testing.T) {
 // a hidden test anywhere else.
 func TestAHiddenTestIsNotWrittenThroughALink(t *testing.T) {
 	tree, work, elsewhere := t.TempDir(), t.TempDir(), t.TempDir()
-	if err := os.MkdirAll(filepath.Join(tree, "a"), 0o755); err != nil {
+	// Nested, so that a directory would be made through the link before the file is written.
+	if err := os.MkdirAll(filepath.Join(tree, "a", "b"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tree, "a", "hidden_test.go.txt"), []byte("package a\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tree, "a", "b", "hidden_test.go.txt"), []byte("package b\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(elsewhere, filepath.Join(work, "a")); err != nil {

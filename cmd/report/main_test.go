@@ -383,4 +383,8 @@ func TestReportComparesWholePassesAndLeavesASwappedOneOutOfTime(t *testing.T) {
 	if !strings.Contains(swapped, "wall ×0.34") {
 		t.Errorf("a pass that swapped moved the time:\n%s", swapped)
 	}
+	all := reported(t, []string{"-baseline", "x"}, row("x", "a", 0, 300, 0), row("y", "a", 0, 100, 900))
+	if !strings.Contains(all, "wall not compared") {
+		t.Errorf("a side with no clean pass was given a time:\n%s", all)
+	}
 }

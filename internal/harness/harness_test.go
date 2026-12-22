@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,20 +58,28 @@ func TestTheCommittedOfflineProfileDeniesTheNetworkButKeepsLoopback(t *testing.T
 	}
 }
 
-// A harness that leaves a command running in the background takes it with it when it ends.
+// A harness that leaves a command running in the background takes it with it when it ends. The
+// command is a copy of sleep under a name no other run shares, so finding it finds this one's.
 func TestAHarnessLeavesNothingRunning(t *testing.T) {
 	dir := t.TempDir()
-	mark := "localcode-left-behind-" + filepath.Base(dir)
+	left := filepath.Join(dir, fmt.Sprintf("left-behind-%d-%d", os.Getpid(), time.Now().UnixNano()))
+	body, err := os.ReadFile("/bin/sleep")
+	if err != nil {
+		t.Skip("no /bin/sleep to copy")
+	}
+	if err := os.WriteFile(left, body, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	script := filepath.Join(dir, "harness")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n(exec -a "+mark+" sleep 300) >/dev/null 2>&1 &\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n'"+left+"' 300 >/dev/null 2>&1 &\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := run(context.Background(), eval.Run{Workdir: dir}, script, os.Environ()); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
-	if out, err := exec.Command("pgrep", "-f", mark).Output(); err == nil {
-		_ = exec.Command("pkill", "-f", mark).Run()
+	if out, err := exec.Command("pgrep", "-f", left).Output(); err == nil {
+		_ = exec.Command("pkill", "-f", left).Run()
 		t.Errorf("a command it started is still running: %s", out)
 	}
 }

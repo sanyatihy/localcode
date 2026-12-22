@@ -70,6 +70,8 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
 - [x] Review: the grader confines writes, a harness's process group ends with it or an interrupt,
       no hidden test is written through a link or counted past its cases, tier 2 refuses a staged
       task, and the report compares whole passes and leaves a swapped one out of time
+- [x] Second review: no directory is made through a link, an interrupt records no row, a side
+      with no clean pass gets no time, and the group kill spares a number taken again
 
 ## Log
 - 2026-12-21 · The owner's rule: a suite Qwen4 can complete is not hard enough. Tasks are now

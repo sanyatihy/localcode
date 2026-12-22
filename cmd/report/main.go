@@ -116,7 +116,10 @@ func against(a, base *agg) string {
 		{"ingested", func(t *tally) float64 { return t.in }, false},
 	} {
 		x, y := a.byPass(m.of, m.clean), base.byPass(m.of, m.clean)
-		if meanF(y) > 0 {
+		switch {
+		case len(x) == 0 || len(y) == 0:
+			parts = append(parts, m.name+" not compared: no pass without swapping")
+		case meanF(y) > 0:
 			parts = append(parts, verdict(m.name, x, y, fmt.Sprintf("×%.2f", meanF(x)/meanF(y))))
 		}
 	}

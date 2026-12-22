@@ -227,6 +227,10 @@ func runOne(ctx context.Context, stdout *os.File, client *eval.Client, d eval.Dr
 		Desk: cfg.desk, Served: props, Sandbox: cfg.sandbox, Budget: cfg.budget, Keep: cfg.keep,
 	})
 	turnCount := turns.Stop()
+	// An interrupt ends the sweep and records nothing: the harness was stopped, not scored.
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
 	if err != nil {
 		// A staging or fixture problem is not a result about the harness.
 		return false, fmt.Errorf("%s: %s: %w", d.Name(), task.ID, err)
