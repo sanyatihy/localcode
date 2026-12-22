@@ -112,8 +112,8 @@ func run(args []string, stdout, stderr *os.File) error {
 		}
 	}
 
-	if *firstPass < 0 {
-		return fmt.Errorf("-first-pass %d: passes are numbered from 0", *firstPass)
+	if *firstPass < 0 || *firstPass > 1_000_000 || *repeats > 1_000_000 {
+		return fmt.Errorf("-first-pass %d -n %d: passes are numbered from 0 and a run holds at most a million", *firstPass, *repeats)
 	}
 	if *api != eval.APIChat && *api != eval.APIMessages {
 		return fmt.Errorf("-api %q: want %s or %s", *api, eval.APIChat, eval.APIMessages)

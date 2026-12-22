@@ -15,10 +15,16 @@ fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 grep -q '"ok"' <<<"$(curl -s -m 10 "$ENDPOINT/health")" || fail "no healthy server at $ENDPOINT"
 echo "ok   health"
 
+# Qwen4's template refuses thinking off at any effort but `off`, and a server may name a
+# default effort (config/node-qwen4.env does), so for Qwen4 off is said both ways. Another
+# model's template may know no `off` effort, so it is told only the toggle.
+OFF='"enable_thinking":false'
+if grep -qi 'qwen4' <<<"$(curl -s -m 10 "$ENDPOINT/props")"; then OFF="$OFF,\"reasoning_effort\":\"off\""; fi
+
 chat=$(curl -s -m 300 "$ENDPOINT/v1/chat/completions" \
   -H 'Content-Type: application/json' -d '{
     "messages":[{"role":"user","content":"Reply with exactly: pong"}],
-    "chat_template_kwargs":{"enable_thinking":false},
+    "chat_template_kwargs":{'"$OFF"'},
     "max_tokens":32,"temperature":0}') || fail "chat request failed"
 
 python3 -c "
@@ -39,7 +45,7 @@ tool=$(curl -s -m 300 "$ENDPOINT/v1/chat/completions" \
       "name":"read_file","description":"Read a file from the repository",
       "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}],
     "tool_choice":"auto",
-    "chat_template_kwargs":{"enable_thinking":false},
+    "chat_template_kwargs":{'"$OFF"'},
     "max_tokens":256,"temperature":0}') || fail "tool request failed"
 
 python3 -c "

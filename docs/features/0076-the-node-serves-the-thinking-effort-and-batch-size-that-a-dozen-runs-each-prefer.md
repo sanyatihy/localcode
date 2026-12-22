@@ -50,6 +50,8 @@ Files: `cmd/eval`, `config/node-qwen4.env`, `internal/harness/open.go`,
 - [x] The node serves the winner of each, and every harness asks for the served effort, or
       nothing changes because they are level
 - [x] TECH records both comparisons and what each decided
+- [x] Review: `make smoke` and the ladder's fill say thinking off both ways to Qwen4, which the
+      served default effort would otherwise refuse, and `-first-pass` is bounded
 
 ## Log
 - 2026-12-23 · Both came out level by 0070's rule, and the owner chose to serve them anyway:
