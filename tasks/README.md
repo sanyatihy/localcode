@@ -52,6 +52,9 @@ answer: weights, KV precision, thinking, sampling.
     go run ./cmd/eval -tasks tasks/graded -n 4 -config <label> -results results/graded.jsonl ...
     go run ./cmd/report -results results/graded.jsonl -baseline <label>
 
+Two settings compared in turn take one pass each at a time, `-n 1 -first-pass <k>` for pass
+`k`, so drift between them falls on both sides and `cmd/report` pairs their passes by number.
+
 - **The model under test must not pass them every time**, or a worse setting would not show.
   They grade a setting and never a model.
 - **A hidden test checks only what the task's own text says.** Each subtest is one rule, and

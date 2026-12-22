@@ -48,8 +48,11 @@ func run(args []string, stdout, stderr *os.File) error {
 		taskPath = fs.String("task", "", "path to a single task fixture")
 		tasksDir = fs.String("tasks", "", "directory of task fixtures to run as a suite")
 		repeats  = fs.Int("n", 1, "passes over the suite")
-		config   = fs.String("config", "unlabelled", "label for the serving config under test")
-		results  = fs.String("results", "", "append a JSONL row here; empty writes none")
+		// Two settings compared in turn are two invocations a pass, and cmd/report pairs their
+		// passes by number: each takes up where its side's last one stopped.
+		firstPass = fs.Int("first-pass", 0, "the number the first pass is recorded under")
+		config    = fs.String("config", "unlabelled", "label for the serving config under test")
+		results   = fs.String("results", "", "append a JSONL row here; empty writes none")
 		// Streaming is what separates decode from prefill, and a session is what makes
 		// two configs' decode rates divisible: rows sharing one were measured back to
 		// back on one machine state. An unpaired before-and-after measures host drift.
@@ -109,6 +112,9 @@ func run(args []string, stdout, stderr *os.File) error {
 		}
 	}
 
+	if *firstPass < 0 {
+		return fmt.Errorf("-first-pass %d: passes are numbered from 0", *firstPass)
+	}
 	if *api != eval.APIChat && *api != eval.APIMessages {
 		return fmt.Errorf("-api %q: want %s or %s", *api, eval.APIChat, eval.APIMessages)
 	}
@@ -182,7 +188,7 @@ func run(args []string, stdout, stderr *os.File) error {
 
 	// Sequential: the server runs one slot, so concurrent requests would measure the queue.
 	failures := 0
-	for rep := range *repeats {
+	for rep := *firstPass; rep < *firstPass+*repeats; rep++ {
 		for _, p := range paths {
 			task, err := eval.LoadTask(p)
 			if err != nil {
