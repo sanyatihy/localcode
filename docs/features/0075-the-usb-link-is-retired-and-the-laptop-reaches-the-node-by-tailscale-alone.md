@@ -50,7 +50,7 @@ Files: `scripts/node/{install.sh,bootstrap.sh,link.sh,com.localcode.link.plist}`
       link daemon
 - [x] Review: the installer refuses over a link daemon it would break, `--cap-only` over a
       serving daemon it would leave running, and more than one argument
-- [ ] The laptop's `com.localcode.link` is removed, and neither machine lists a link daemon
+- [x] The laptop's `com.localcode.link` is removed, and neither machine lists a link daemon
 
 ## Log
 - 2026-12-22 · The owner had decided the Thunderbolt bridge is the fallback when Tailscale is
