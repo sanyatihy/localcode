@@ -37,6 +37,7 @@ CAP_FILES="scripts/node/cap.sh scripts/lib.sh scripts/gpuraise.sh scripts/gpulim
 # Which daemons this run installs. --cap-only is a Mac that raises the GPU cap at every boot
 # and starts its server on demand: no serving daemon, and nothing bound beyond loopback.
 SERVER=1
+[ "$#" -le 1 ] || { echo "install: one argument at most, not: $*" >&2; exit 2; }
 case "${1:-}" in
   --cap-only) SERVER=0 ;;
   "") ;;
@@ -137,6 +138,22 @@ as_uid() { # uid cmd...
   shift
   if [ -n "$R" ]; then "$@"; else sudo -u "#$uid" -- "$@"; fi
 }
+
+# The retired USB link's daemon runs a script from the copies this replaces, so installing
+# over it would leave launchd starting a file that is gone. Removing it is the owner's: README
+# gives the command.
+if [ -e "$R/Library/LaunchDaemons/com.localcode.link.plist" ]; then
+  echo "install: com.localcode.link, the retired USB link, is installed here; remove it first" >&2
+  echo "         with the command README gives, then run this again" >&2
+  exit 2
+fi
+# --cap-only installs no serving daemon, and leaving one installed would keep serving beyond
+# loopback at every boot, which is what it is chosen to avoid.
+if [ "$SERVER" = 0 ] && [ -e "$R/Library/LaunchDaemons/com.localcode.serve.plist" ]; then
+  echo "install: com.localcode.serve is installed here, so --cap-only would leave it serving at" >&2
+  echo "         every boot; run this without --cap-only, or remove that daemon first" >&2
+  exit 2
+fi
 
 # What the caller named, read before the defaults below replace it: blanking these first is
 # how SERVE_USER and SERVE_PATH were ignored whatever the command line said.

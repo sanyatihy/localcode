@@ -755,6 +755,38 @@ func TestInstallRefusesWithoutBeingToldItIsANode(t *testing.T) {
 		refused(t, nil, "LOCALCODE_NODE=1", args, "LOCALCODE_NODE=")
 	}
 	refused(t, nil, "unknown argument", []string{"--link-only"})
+	refused(t, nil, "one argument at most", []string{"--cap-only", "--link-only"})
+}
+
+// A daemon installed already and left out of this run would be broken or keep running, so the
+// install refuses over it and changes nothing: the retired link's, whose script it would
+// delete, and under --cap-only the server's, which would go on serving.
+func TestInstallRefusesOverADaemonItWouldLeaveBehind(t *testing.T) {
+	for _, tc := range []struct {
+		label, want string
+		args        []string
+	}{
+		{"com.localcode.link", "the retired USB link", nil},
+		{"com.localcode.link", "the retired USB link", []string{"--cap-only"}},
+		{"com.localcode.serve", "--cap-only would leave it serving", []string{"--cap-only"}},
+	} {
+		root := testRoot(t)
+		daemons := filepath.Join(root, "Library", "LaunchDaemons")
+		if err := os.MkdirAll(daemons, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		left := filepath.Join(daemons, tc.label+".plist")
+		if err := os.WriteFile(left, []byte("<plist/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in := runInstall(t, root, tc.args)
+		if in.err == nil || !strings.Contains(in.out, tc.want) {
+			t.Errorf("%s with %v: %v, want a refusal naming %q:\n%s", tc.label, tc.args, in.err, tc.want, in.out)
+		}
+		if got, _ := filepath.Glob(filepath.Join(daemons, "*")); !slices.Equal(got, []string{left}) {
+			t.Errorf("%s with %v: a refused install left %v", tc.label, tc.args, got)
+		}
+	}
 }
 
 // One install at a time: a second finds the first's lock and refuses, leaving it in place.

@@ -45,6 +45,8 @@ Files: `scripts/node/{install.sh,bootstrap.sh,link.sh,com.localcode.link.plist}`
       install that remains
 - [x] README and TECH describe reaching the node by Tailscale alone, with the one command that
       removes an installed link daemon
+- [x] Review: the installer refuses over a link daemon it would break, `--cap-only` over a
+      serving daemon it would leave running, and more than one argument
 - [ ] The laptop's `com.localcode.link` is removed, and neither machine lists a link daemon
 
 ## Log
