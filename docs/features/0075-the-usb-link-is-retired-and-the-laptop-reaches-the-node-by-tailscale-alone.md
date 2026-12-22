@@ -43,7 +43,7 @@ Files: `scripts/node/{install.sh,bootstrap.sh,link.sh,com.localcode.link.plist}`
 - [x] `link.sh`, its plist, `--link-only`, the link daemon in `install.sh`, `bootstrap.sh`'s link
       step and the machine files' link fields are gone, and `scripts/install_test.go` covers the
       install that remains
-- [ ] README and TECH describe reaching the node by Tailscale alone, with the one command that
+- [x] README and TECH describe reaching the node by Tailscale alone, with the one command that
       removes an installed link daemon
 - [ ] The laptop's `com.localcode.link` is removed, and neither machine lists a link daemon
 

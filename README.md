@@ -185,12 +185,13 @@ Nothing authenticates, so serve only on a network you trust.
 
 A Mac kept only to serve: no desk, lid closed, reachable by SSH, set up by running the
 scripts below in order. Each one is re-runnable and skips what is already done. The node
-here is an M5 Max with 36 GB on a USB cable to the laptop; it serves
+here is an M5 Max with 36 GB that the laptop reaches over Tailscale; it serves
 [`config/node.env`](config/node.env) at 49,152 tokens.
 
 **0. What macOS will not let a script do.** Do these once, at the machine:
 
-- Plug the USB cable in and join the node to Wi-Fi, which is how it reaches the internet.
+- Join the node to Wi-Fi, which is how it reaches the internet, and to your tailnet, which is
+  how the laptop reaches it.
 - Create the serving user, and turn on System Settings › General › Sharing › Remote Login
   for it. Nothing can enable the first login remotely, and a fresh account has no session.
 - Copy your key: `ssh-copy-id <user>@<node>`. Password login is turned off in step 2, and
@@ -201,20 +202,6 @@ here is an M5 Max with 36 GB on a USB cable to the laptop; it serves
 - Check `fdesetup status`. With FileVault on, no daemon starts and no key-only SSH login
   works until somebody unlocks the data volume after a reboot: either turn it off on a
   machine that only serves, or accept that a reboot needs a password before it serves.
-- Give this laptop its end of the link, which no reboot or replug survives. From this
-  checkout:
-
-```sh
-sudo MACHINE=config/machine.json ./scripts/node/install.sh --link-only
-```
-
-That installs `com.localcode.link` here, reading `en14` and `10.99.0.1` from a root-owned
-copy of [`config/machine.json`](config/machine.json) and reapplying them every 30 seconds. For a
-one-off instead, `sudo ifconfig en14 inet 10.99.0.1 netmask 255.255.255.0`, which is gone at
-the next reboot or replug. `en14` is an `AppleUSBNCMData` interface with no `networksetup`
-hardware port, so `networksetup` cannot manage it. The node's end, `anpi2` at `10.99.0.2`,
-is installed by step 3. The cable negotiated USB 2 at 480 Mb/s; Thunderbolt Bridge is
-inactive.
 
 **1. Bootstrap, over SSH as the serving user.** Fetch the script on its own — there is no
 checkout yet — read it, then run it:
@@ -254,9 +241,9 @@ login window.
 sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/install.sh
 ```
 
-`com.localcode.link` sets `anpi2` to `10.99.0.2` at every boot, `com.localcode.gpucap`
-applies the GPU wired cap as root, and `com.localcode.serve` serves `config/node.env` as the
-serving user bound to `0.0.0.0`. All three log to `/Library/Logs/localcode/`.
+`com.localcode.gpucap` applies the GPU wired cap as root at every boot, and
+`com.localcode.serve` serves `config/node.env` as the serving user bound to `0.0.0.0`. Both
+log to `/Library/Logs/localcode/`.
 
 A Mac that also does other work and starts the model on demand needs only the cap, which a
 restart otherwise undoes:
@@ -269,15 +256,27 @@ That installs `com.localcode.gpucap` and nothing else: no server at boot, and no
 beyond loopback. To undo it, `sudo launchctl bootout system/com.localcode.gpucap`, then
 `sudo rm /Library/LaunchDaemons/com.localcode.gpucap.plist`, and restart.
 
-The two that run as root run copies `install.sh` puts in `/usr/local/libexec/localcode`, owned
-by root, never the checkout, which anything running as you can write. So after a pull that
-changes `link.sh`, `cap.sh`, the scripts they run or the machine file, run `install.sh` again
-on each machine; until then root keeps running the old copy. To check what root runs:
+The cap runs as root, so it runs copies `install.sh` puts in `/usr/local/libexec/localcode`,
+owned by root, never the checkout, which anything running as you can write. So after a pull
+that changes `cap.sh`, the scripts it runs or the machine file, run `install.sh` again on each
+machine; until then root keeps running the old copy. To check what root runs:
 
 ```sh
 ls -lR /usr/local/libexec/localcode
-plutil -p /Library/LaunchDaemons/com.localcode.link.plist
+plutil -p /Library/LaunchDaemons/com.localcode.gpucap.plist
 ```
+
+A Mac that still has the retired USB link's daemon, `com.localcode.link`, drops it, root's
+copy of its script and its log with:
+
+```sh
+sudo launchctl bootout system/com.localcode.link; sudo rm -f /Library/LaunchDaemons/com.localcode.link.plist /usr/local/libexec/localcode/scripts/node/link.sh /Library/Logs/localcode/link.log
+```
+
+`launchctl` reports an error when the daemon is not loaded, and the removal still runs. On a
+Mac with no other `com.localcode.*` daemon in `/Library/LaunchDaemons`, nothing else in
+`/usr/local/libexec/localcode` or `/Library/Logs/localcode` is used, and `sudo rm -rf` removes
+both.
 
 The serving daemon is gated on a switch file, `~/.local/state/localcode/serve.on` in the
 serving user's home: launchd keeps the server up while that file is there and leaves it down
@@ -296,19 +295,20 @@ with `localcode stop` and `localcode serve` to apply a change.
 Every node script refuses without `LOCALCODE_NODE=1`, because each ruins a machine somebody
 works at.
 
-**4. Drive it from the laptop**, over the link:
+**4. Drive it from the laptop**, over Tailscale, where `<node>` is the node's tailnet name or
+address:
 
 ```sh
-ENDPOINT=http://10.99.0.2:8081 make smoke
-localcode -endpoint http://10.99.0.2:8081 claude
+ENDPOINT=http://<node>:8081 make smoke
+localcode -endpoint http://<node>:8081 claude
 ```
 
 Name the node's login once, beside the endpoint, and the laptop stops and starts it with no
 password:
 
 ```sh
-echo 'http://10.99.0.2:8081' > ~/.config/localcode/endpoint
-echo '<user>@10.99.0.2' > ~/.config/localcode/ssh
+echo 'http://<node>:8081' > ~/.config/localcode/endpoint
+echo '<user>@<node>' > ~/.config/localcode/ssh
 localcode stop      # over SSH: removes the switch, waits for the node's memory back
 localcode status    # nothing serving
 localcode start     # puts the switch back, waits for the model to answer
