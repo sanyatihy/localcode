@@ -1,16 +1,16 @@
 ---
 id: 0075
-title: The USB link is retired, and the laptop reaches the node by Tailscale alone
-status: Draft
+title: The USB link is retired: the laptop reaches the node by Tailscale, and by the Thunderbolt bridge when that is down
+status: Submitted
 created: 2026-12-22
-submitted:
+submitted: 2026-12-22
 needs:
 ---
 
 ## Problem
 
-The laptop reaches the node over Tailscale, and the USB link between them is dead: the
-laptop has no `en14`, its `com.localcode.link` daemon is installed and not running, and the
+The laptop reaches the node over Tailscale, with the Thunderbolt bridge as the owner's
+fallback, and the USB link the bridge replaced is dead: the laptop has no `en14`, its `com.localcode.link` daemon is installed and not running, and the
 node has none. Yet the link is still code, a daemon template, two machine-file fields, an
 install mode, a bootstrap step, and the first steps of README and TECH, so a reader setting
 up a laptop is told to install it. The observable result is that nothing names the link any
@@ -21,6 +21,8 @@ more, and the laptop holds no localcode daemon.
 - Changing how the endpoint is reached. `~/.config/localcode/endpoint` and `ssh` already name
   the node's Tailscale address, and README describes that.
 - The node's GPU cap daemon, which 0071 keeps and the node runs.
+- The Thunderbolt bridge's addresses. `networksetup -setmanual` holds them on each Mac with no
+  daemon, and mac-iac's 0042 keeps SSH open on the bridge.
 
 ## Design
 
@@ -40,11 +42,17 @@ Files: `scripts/node/{install.sh,bootstrap.sh,link.sh,com.localcode.link.plist}`
 
 ## Tasks
 
-- [ ] `link.sh`, its plist, `--link-only`, the link daemon in `install.sh`, `bootstrap.sh`'s link
+- [x] `link.sh`, its plist, `--link-only`, the link daemon in `install.sh`, `bootstrap.sh`'s link
       step and the machine files' link fields are gone, and `scripts/install_test.go` covers the
       install that remains
-- [ ] README and TECH describe reaching the node by Tailscale alone, with the one command that
-      removes an installed link daemon
-- [ ] The laptop's `com.localcode.link` is removed, and neither machine lists a link daemon
+- [x] README and TECH describe reaching the node by Tailscale, and by SSH and a tunnel over the
+      Thunderbolt bridge when Tailscale is down, with the one command that removes an installed
+      link daemon
+- [x] Review: the installer refuses over a link daemon it would break, `--cap-only` over a
+      serving daemon it would leave running, and more than one argument
+- [x] The laptop's `com.localcode.link` is removed, and neither machine lists a link daemon
 
 ## Log
+- 2026-12-22 · The owner had decided the Thunderbolt bridge is the fallback when Tailscale is
+  down, and "Tailscale alone" dropped it. The bridge needs no code here; README and TECH name
+  it, and a tunnel over it, tested, brings the model to the laptop's loopback.

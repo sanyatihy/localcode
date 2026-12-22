@@ -125,16 +125,15 @@ func plistPaths(v any, into *[]string) {
 // Root runs only root-owned files. A daemon with no UserName runs as root, and a path it names
 // in the checkout — its program, a working directory, a machine file — is one the owner and
 // every process running as the owner can rewrite, which is root to anything that can write a
-// file there within one StartInterval. So each root daemon install.sh writes runs its copy
-// under LIBEXEC on the system PATH, reads the machine file's copy there, logs to its own log
-// and names nothing else.
+// file there before the next boot. So the root daemon install.sh writes runs its copy under
+// LIBEXEC on the system PATH, reads the machine file's copy there, logs to its own log and
+// names nothing else.
 func TestInstallPointsRootDaemonsAtRootOwnedCopiesAlone(t *testing.T) {
 	in := install(t)
 	libexec := installVar(t, "LIBEXEC")
 	machine := libexec + "/config/machine-m5max-36gb.json"
 
 	for _, c := range []struct{ label, program, log string }{
-		{"com.localcode.link", libexec + "/scripts/node/link.sh", "/Library/Logs/localcode/link.log"},
 		{"com.localcode.gpucap", libexec + "/scripts/node/cap.sh", "/Library/Logs/localcode/gpucap.log"},
 	} {
 		p := in.plist(t, c.label)
@@ -170,10 +169,10 @@ func TestInstallPointsRootDaemonsAtRootOwnedCopiesAlone(t *testing.T) {
 		}
 	}
 
-	// Every daemon install.sh writes is one of these or names a user who is not root.
+	// Every daemon install.sh writes is the cap or names a user who is not root.
 	for _, label := range strings.Fields(installVar(t, "LABELS")) {
 		p := in.plist(t, label)
-		if label == "com.localcode.link" || label == "com.localcode.gpucap" {
+		if label == "com.localcode.gpucap" {
 			continue
 		}
 		if user, _ := p["UserName"].(string); user == "" || user == "root" {
@@ -206,8 +205,8 @@ func TestInstallCopiesExactlyWhatRootRuns(t *testing.T) {
 		lists []string
 		mach  string
 	}{
-		{"node", nil, nil, []string{"LINK_FILES", "CAP_FILES"}, "config/machine-m5max-36gb.json"},
-		{"laptop", []string{"--link-only"}, []string{"MACHINE=config/machine.json"}, []string{"LINK_FILES"}, "config/machine.json"},
+		{"node", nil, nil, []string{"CAP_FILES"}, "config/machine-m5max-36gb.json"},
+		{"desk machine file", []string{"--cap-only"}, []string{"MACHINE=config/machine.json"}, []string{"CAP_FILES"}, "config/machine.json"},
 		{"cap only", []string{"--cap-only"}, nil, []string{"CAP_FILES"}, "config/machine-m5max-36gb.json"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -253,44 +252,29 @@ func TestInstallCopiesExactlyWhatRootRuns(t *testing.T) {
 
 // The copies are only safe if they are whole: a root daemon that sourced or execed a script
 // install.sh did not copy would fail at boot — or, with a path into the checkout, run the
-// owner's file after all. So each daemon is run from what install.sh installed, on the
+// owner's file after all. So the daemon is run from what install.sh installed, on the
 // machine file the plist names, from a directory that is not the checkout.
 func TestRootDaemonsRunFromTheirInstalledCopiesAlone(t *testing.T) {
 	in := install(t)
 	// 32 GiB, no cap set, and Metal's derived 21,845 MiB: the cap raises to 32 GiB less the
 	// node machine file's reserve of 6.
 	stubs, sudoLog := stubPATH(t, "34359738368", "0")
-	ifconfigLog := filepath.Join(stubs, "ifconfig.log")
-	for name, body := range map[string]string{
-		"ifconfig": "#!/bin/sh\n[ $# -gt 1 ] && echo \"$@\" >> \"" + ifconfigLog + "\"\nexit 0\n",
-		"swift":    "#!/bin/sh\ncat >/dev/null\necho 22906503168\n",
-	} {
-		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(stubs, "swift"), []byte("#!/bin/sh\ncat >/dev/null\necho 22906503168\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	run := func(label string) string {
-		t.Helper()
-		p := in.plist(t, label)
-		args, _ := p["ProgramArguments"].([]any)
-		program, _ := args[0].(string)
-		env, _ := p["EnvironmentVariables"].(map[string]any)
-		machine, _ := env["MACHINE"].(string)
-		cmd := exec.Command(filepath.Join(in.root, program))
-		cmd.Dir = t.TempDir()
-		cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+stubs, "MACHINE="+filepath.Join(in.root, machine))
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s from its copy: %v\n%s", label, err, out)
-		}
-		return string(out)
+	p := in.plist(t, "com.localcode.gpucap")
+	args, _ := p["ProgramArguments"].([]any)
+	program, _ := args[0].(string)
+	env, _ := p["EnvironmentVariables"].(map[string]any)
+	machine, _ := env["MACHINE"].(string)
+	cmd := exec.Command(filepath.Join(in.root, program))
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+stubs, "MACHINE="+filepath.Join(in.root, machine))
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("com.localcode.gpucap from its copy: %v\n%s", err, raw)
 	}
-
-	run("com.localcode.link")
-	if log, _ := os.ReadFile(ifconfigLog); !strings.Contains(string(log), "anpi2 inet 10.99.0.2 netmask") {
-		t.Errorf("the link's copy did not set the node machine file's address: %q", log)
-	}
-	out := run("com.localcode.gpucap")
+	out := string(raw)
 	if log, _ := os.ReadFile(sudoLog); !strings.Contains(string(log), "iogpu.wired_limit_mb=26624") {
 		t.Errorf("the cap's copy did not raise to 32 GiB less the reserve: %q\n%s", log, out)
 	}
@@ -340,7 +324,7 @@ func TestInstallGatesTheServerOnTheSwitchAlone(t *testing.T) {
 // the owner's: install.sh and each script root runs name bash by its path.
 func TestRootRunsBashByItsPath(t *testing.T) {
 	// prepare.sh is the other script the owner runs under sudo.
-	for _, f := range append(strings.Fields(installVar(t, "LINK_FILES")+" "+installVar(t, "CAP_FILES")),
+	for _, f := range append(strings.Fields(installVar(t, "CAP_FILES")),
 		"scripts/node/install.sh", "scripts/node/prepare.sh") {
 		body, err := os.ReadFile(filepath.Join("..", f))
 		if err != nil {
@@ -374,29 +358,29 @@ func TestRootRunsBashByItsPath(t *testing.T) {
 }
 
 // What the scripts root runs look up is found on the system's PATH whatever PATH they were
-// started with: an ifconfig first on an inherited PATH is never the one link.sh runs.
+// started with: a sysctl first on an inherited PATH is never the one cap.sh runs.
 func TestRootScriptsIgnoreAnInheritedPath(t *testing.T) {
 	in := install(t)
 	stubs := t.TempDir()
 	ran := filepath.Join(stubs, "ran")
-	for _, name := range []string{"ifconfig", "python3"} {
+	for _, name := range []string{"dirname", "sysctl", "python3"} {
 		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\necho "+name+" >> \""+ran+"\"\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// An interface no Mac has, so the system's ifconfig finds nothing and link.sh exits quietly.
+	// A reserve past the bound, so cap.sh refuses after its first lookups and before any raise.
 	machine := filepath.Join(stubs, "machine.json")
-	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.99.0.201"}`), 0o644); err != nil {
+	if err := os.WriteFile(machine, []byte(`{"reserve_gb": 1025}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(filepath.Join(in.root, installVar(t, "LIBEXEC"), "scripts/node/link.sh"))
+	cmd := exec.Command(filepath.Join(in.root, installVar(t, "LIBEXEC"), "scripts/node/cap.sh"))
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), "PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"), "MACHINE="+machine)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("link.sh: %v\n%s", err, out)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "reserve_gb") {
+		t.Fatalf("cap.sh did not refuse the reserve: %v\n%s", err, out)
 	}
 	if log, err := os.ReadFile(ran); err == nil {
-		t.Errorf("link.sh ran a command from an inherited PATH: %s", log)
+		t.Errorf("cap.sh ran a command from an inherited PATH: %s", log)
 	}
 }
 
@@ -470,7 +454,7 @@ func TestInstallReplacesAnExistingLibexecRatherThanKeepingIt(t *testing.T) {
 	if err := os.WriteFile(target, []byte("the owner's\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(libexec, "scripts", "node", "link.sh")); err != nil {
+	if err := os.Symlink(target, filepath.Join(libexec, "scripts", "node", "cap.sh")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(libexec, "stray.sh"), nil, 0o755); err != nil {
@@ -484,8 +468,8 @@ func TestInstallReplacesAnExistingLibexecRatherThanKeepingIt(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(libexec, "stray.sh")); !os.IsNotExist(err) {
 		t.Errorf("a file the install did not put there survived it: %v", err)
 	}
-	if fi, err := os.Lstat(filepath.Join(libexec, "scripts", "node", "link.sh")); err != nil || !fi.Mode().IsRegular() {
-		t.Errorf("link.sh is not a plain file after the install: %v", err)
+	if fi, err := os.Lstat(filepath.Join(libexec, "scripts", "node", "cap.sh")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("cap.sh is not a plain file after the install: %v", err)
 	}
 	if body, _ := os.ReadFile(target); string(body) != "the owner's\n" {
 		t.Errorf("the install wrote through a symlink: %q", body)
@@ -495,9 +479,9 @@ func TestInstallReplacesAnExistingLibexecRatherThanKeepingIt(t *testing.T) {
 	}
 }
 
-// launchd opens each log by its path at every launch, as root for the link and the cap, so
-// the log directory is root's alone and root's logs are fresh files: a symlink or hard link
-// left there would have root's output appended to whatever it named.
+// launchd opens each log by its path at every launch, as root for the cap, so the log
+// directory is root's alone and root's log is a fresh file: a symlink or hard link left there
+// would have root's output appended to whatever it named.
 func TestInstallGivesRootsLogsFreshFilesInADirectoryOnlyRootCanChange(t *testing.T) {
 	root := testRoot(t)
 	logs := filepath.Join(root, "Library", "Logs", "localcode")
@@ -508,21 +492,17 @@ func TestInstallGivesRootsLogsFreshFilesInADirectoryOnlyRootCanChange(t *testing
 	if err := os.WriteFile(secret, []byte("root's\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(secret, filepath.Join(logs, "link.log")); err != nil {
+	if err := os.Symlink(secret, filepath.Join(logs, "gpucap.log")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Link(secret, filepath.Join(logs, "serve.log")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(logs, "gpucap.log"), []byte("an old run\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	old, _ := os.Stat(filepath.Join(logs, "gpucap.log"))
 
 	if in := runInstall(t, root, nil); in.err != nil {
 		t.Fatalf("install.sh: %v\n%s", in.err, in.out)
 	}
-	for _, log := range []string{"link.log", "gpucap.log", "serve.log"} {
+	for _, log := range []string{"gpucap.log", "serve.log"} {
 		fi, err := os.Lstat(filepath.Join(logs, log))
 		if err != nil {
 			t.Fatal(err)
@@ -531,11 +511,15 @@ func TestInstallGivesRootsLogsFreshFilesInADirectoryOnlyRootCanChange(t *testing
 			t.Errorf("%s is not a plain file with one link after the install: %v", log, err)
 		}
 	}
-	if now, _ := os.Stat(filepath.Join(logs, "gpucap.log")); os.SameFile(old, now) {
-		t.Error("gpucap.log is the file that was there before, not a fresh one")
-	}
 	if body, _ := os.ReadFile(secret); string(body) != "root's\n" {
 		t.Errorf("the install wrote through a link: %q", body)
+	}
+	old, _ := os.Stat(filepath.Join(logs, "gpucap.log"))
+	if in := runInstall(t, root, nil); in.err != nil {
+		t.Fatalf("a second install.sh: %v\n%s", in.err, in.out)
+	}
+	if now, _ := os.Stat(filepath.Join(logs, "gpucap.log")); os.SameFile(old, now) {
+		t.Error("gpucap.log is the file that was there before, not a fresh one")
 	}
 
 	refused(t, func(root string) {
@@ -563,7 +547,7 @@ func TestInstallGivesRootsLogsFreshFilesInADirectoryOnlyRootCanChange(t *testing
 func TestInstallReadsTheMachineFileAsTheCallerAndInstallsWhatItChecked(t *testing.T) {
 	private := func(root string) string {
 		path := filepath.Join(root, "private.json")
-		if err := os.WriteFile(path, []byte(`{"link_interface": "en0", "link_address": "10.99.0.200"}`), 0o000); err != nil {
+		if err := os.WriteFile(path, []byte(`{"reserve_gb": 6}`), 0o000); err != nil {
 			t.Fatal(err)
 		}
 		link := filepath.Join(root, "machine.json")
@@ -573,7 +557,7 @@ func TestInstallReadsTheMachineFileAsTheCallerAndInstallsWhatItChecked(t *testin
 		return link
 	}
 	root := testRoot(t)
-	in := runInstall(t, root, []string{"--link-only"}, "MACHINE="+private(root))
+	in := runInstall(t, root, nil, "MACHINE="+private(root))
 	if in.err == nil || !strings.Contains(in.out, "Permission denied") {
 		t.Errorf("install.sh read a file its caller cannot: %v\n%s", in.err, in.out)
 	}
@@ -581,54 +565,43 @@ func TestInstallReadsTheMachineFileAsTheCallerAndInstallsWhatItChecked(t *testin
 		t.Errorf("a refused install left %v", copies)
 	}
 
-	refused(t, nil, "not a .json file", []string{"--link-only"}, "MACHINE=config/node.env")
-	refused(t, nil, "not a plain file name", []string{"--link-only"}, "MACHINE=config/.json")
-	nolink := filepath.Join(testRoot(t), "machine.json")
-	if err := os.WriteFile(nolink, []byte(`{"reserve_gb": 6}`), 0o644); err != nil {
+	refused(t, nil, "not a .json file", nil, "MACHINE=config/node.env")
+	refused(t, nil, "not a plain file name", nil, "MACHINE=config/.json")
+	noreserve := filepath.Join(testRoot(t), "machine.json")
+	if err := os.WriteFile(noreserve, []byte(`{"min_headroom_gb": 4.0}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, nil, "refused ('link_interface')", []string{"--link-only"}, "MACHINE="+nolink)
+	refused(t, nil, "refused ('reserve_gb')", nil, "MACHINE="+noreserve)
 }
 
-// A machine-file value root does arithmetic with, or hands to ifconfig, is checked first: bash
-// arithmetic runs a command substitution in an array subscript, so a reserve_gb of
-// "PPID[$(cmd)]" would be cmd run as root, and an interface of "-a" an option. install.sh refuses
-// such a file, and link.sh and cap.sh refuse one that reached them another way.
+// A machine-file value root does arithmetic with is checked first: bash arithmetic runs a
+// command substitution in an array subscript, so a reserve_gb of "PPID[$(cmd)]" would be cmd
+// run as root. install.sh refuses such a file, and cap.sh refuses one that reached it another
+// way.
 func TestRootRefusesAMachineFileValueThatIsNotWhatItClaims(t *testing.T) {
 	dir := testRoot(t)
 	marker := filepath.Join(dir, "ran")
 	// PPID because it is set: under set -u an unset name stops bash before the subscript runs.
 	inject := `PPID[$(touch ` + marker + `)]`
-	machine := func(name, iface, addr, reserve string) string {
+	machine := func(name, reserve string) string {
 		path := filepath.Join(dir, name+".json")
-		body := `{"link_interface": ` + iface + `, "link_address": ` + addr + `, "reserve_gb": ` + reserve + `}`
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(`{"reserve_gb": `+reserve+`}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return path
 	}
 	quoted, _ := json.Marshal(inject)
-	bad := []struct{ name, iface, addr, reserve, want string }{
-		{"reserve-injected", `"anpi2"`, `"10.99.0.2"`, string(quoted), "reserve_gb"},
-		{"reserve-bool", `"anpi2"`, `"10.99.0.2"`, `true`, "reserve_gb"},
-		{"reserve-huge", `"anpi2"`, `"10.99.0.2"`, `100000`, "reserve_gb"},
-		{"iface-option", `"-a"`, `"10.99.0.2"`, `6`, "link_interface"},
-		{"iface-two-words", `"anpi2 down"`, `"10.99.0.2"`, `6`, "link_interface"},
-		{"addr-two-words", `"anpi2"`, `"10.99.0.2 netmask"`, `6`, "10.99.0.2 netmask"},
-		{"addr-number", `"anpi2"`, `167772161`, `6`, "link_address"},
-	}
-	for _, c := range bad {
-		refused(t, nil, c.want, nil, "MACHINE="+machine(c.name, c.iface, c.addr, c.reserve))
+	for name, reserve := range map[string]string{
+		"reserve-injected": string(quoted),
+		"reserve-bool":     `true`,
+		"reserve-huge":     `100000`,
+	} {
+		refused(t, nil, "reserve_gb", nil, "MACHINE="+machine(name, reserve))
 	}
 
 	// The installed copies, handed a file that bypassed install.sh.
 	in := install(t)
 	stubs, sudoLog := stubPATH(t, "34359738368", "0")
-	ifconfigLog := filepath.Join(stubs, "ifconfig.log")
-	if err := os.WriteFile(filepath.Join(stubs, "ifconfig"),
-		[]byte("#!/bin/sh\n[ $# -gt 1 ] && echo \"$@\" >> \""+ifconfigLog+"\"\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	libexec := filepath.Join(in.root, installVar(t, "LIBEXEC"))
 	run := func(script string, env ...string) error {
 		cmd := exec.Command(filepath.Join(libexec, script))
@@ -637,16 +610,11 @@ func TestRootRefusesAMachineFileValueThatIsNotWhatItClaims(t *testing.T) {
 		return cmd.Run()
 	}
 	for _, env := range [][]string{
-		{"MACHINE=" + machine("cap-injected", `"anpi2"`, `"10.99.0.2"`, string(quoted))},
-		{"MACHINE=" + machine("cap-env", `"anpi2"`, `"10.99.0.2"`, `6`), "RESERVE_GB=" + inject},
+		{"MACHINE=" + machine("cap-injected", string(quoted))},
+		{"MACHINE=" + machine("cap-env", `6`), "RESERVE_GB=" + inject},
 	} {
 		if err := run("scripts/node/cap.sh", env...); err == nil {
 			t.Errorf("cap.sh ran with %v", env)
-		}
-	}
-	for _, name := range []string{"iface-option", "iface-two-words", "addr-two-words"} {
-		if err := run("scripts/node/link.sh", "MACHINE="+filepath.Join(dir, name+".json")); err == nil {
-			t.Errorf("link.sh ran on %s", name)
 		}
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -654,9 +622,6 @@ func TestRootRefusesAMachineFileValueThatIsNotWhatItClaims(t *testing.T) {
 	}
 	if log, err := os.ReadFile(sudoLog); err == nil {
 		t.Errorf("cap.sh set a cap from a value it should have refused: %s", log)
-	}
-	if log, err := os.ReadFile(ifconfigLog); err == nil {
-		t.Errorf("link.sh configured an interface from a value it should have refused: %s", log)
 	}
 }
 
@@ -706,17 +671,14 @@ func TestRootsPythonIgnoresAnInheritedDeveloperDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine := filepath.Join(stubs, "machine.json")
-	if err := os.WriteFile(machine, []byte(`{"link_interface": "zz9", "link_address": "10.99.0.201", "reserve_gb": 6}`), 0o644); err != nil {
+	if err := os.WriteFile(machine, []byte(`{"reserve_gb": 6}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	libexec := filepath.Join(in.root, installVar(t, "LIBEXEC"))
-	for _, script := range []string{"scripts/node/link.sh", "scripts/node/cap.sh"} {
-		cmd := exec.Command(filepath.Join(libexec, script))
-		cmd.Dir = t.TempDir()
-		cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+stubs, "MACHINE="+machine, redirect)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Errorf("%s under an inherited DEVELOPER_DIR: %v\n%s", script, err, out)
-		}
+	cmd := exec.Command(filepath.Join(in.root, installVar(t, "LIBEXEC"), "scripts/node/cap.sh"))
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+stubs, "MACHINE="+machine, redirect)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("cap.sh under an inherited DEVELOPER_DIR: %v\n%s", err, out)
 	}
 	if log, _ := os.ReadFile(sudoLog); !strings.Contains(string(log), "iogpu.wired_limit_mb=26624") {
 		t.Errorf("the cap did not read its reserve under an inherited DEVELOPER_DIR: %q", log)
@@ -750,11 +712,9 @@ func TestInstallRendersAValueThatLooksLikeAPlaceholderAsItself(t *testing.T) {
 			t.Fatalf("install.sh: %v\n%s", in.err, in.out)
 		}
 		want := installVar(t, "LIBEXEC") + "/config/" + name
-		for _, label := range []string{"com.localcode.link", "com.localcode.gpucap"} {
-			env, _ := in.plist(t, label)["EnvironmentVariables"].(map[string]any)
-			if env["MACHINE"] != want {
-				t.Errorf("%s names MACHINE=%v, want %s", label, env["MACHINE"], want)
-			}
+		env, _ := in.plist(t, "com.localcode.gpucap")["EnvironmentVariables"].(map[string]any)
+		if env["MACHINE"] != want {
+			t.Errorf("com.localcode.gpucap names MACHINE=%v, want %s", env["MACHINE"], want)
 		}
 		if _, err := os.Stat(filepath.Join(in.root, want)); err != nil {
 			t.Errorf("no copy at %s: %v", want, err)
@@ -762,23 +722,8 @@ func TestInstallRendersAValueThatLooksLikeAPlaceholderAsItself(t *testing.T) {
 	}
 }
 
-// --link-only builds LIBEXEC with the link's files alone, so over a full install it would
-// delete the cap's script from under its daemon; it refuses instead and leaves the copies.
-func TestInstallLinkOnlyRefusesAMachineWithTheCapInstalled(t *testing.T) {
-	in := install(t)
-	again := runInstall(t, in.root, []string{"--link-only"}, "MACHINE=config/machine.json")
-	if again.err == nil || !strings.Contains(again.out, "com.localcode.gpucap is installed here") {
-		t.Fatalf("--link-only over a full install: %v\n%s", again.err, again.out)
-	}
-	for _, f := range strings.Fields(installVar(t, "CAP_FILES")) {
-		if _, err := os.Stat(filepath.Join(in.root, installVar(t, "LIBEXEC"), f)); err != nil {
-			t.Errorf("the cap's %s is gone after a refused --link-only: %v", f, err)
-		}
-	}
-}
-
 // --cap-only is for a Mac that serves on demand, so what it must not do matters as much as
-// what it does: no serving daemon, no switch that would start one, and no link.
+// what it does: no serving daemon and no switch that would start one.
 func TestInstallCapOnlyInstallsNothingThatServes(t *testing.T) {
 	in := install(t, "--cap-only")
 	got, err := filepath.Glob(filepath.Join(in.root, "Library", "LaunchDaemons", "*"))
@@ -790,7 +735,7 @@ func TestInstallCapOnlyInstallsNothingThatServes(t *testing.T) {
 	}
 	in.plist(t, "com.localcode.gpucap")
 	err = filepath.WalkDir(in.root, func(path string, _ fs.DirEntry, err error) error {
-		if name := filepath.Base(path); name == "serve.on" || name == "serve.log" || name == "link.log" {
+		if name := filepath.Base(path); name == "serve.on" || name == "serve.log" {
 			t.Errorf("--cap-only made %s", path)
 		}
 		return err
@@ -803,20 +748,43 @@ func TestInstallCapOnlyInstallsNothingThatServes(t *testing.T) {
 	}
 }
 
-// It raises the cap to a node's reserve, so it asks what the full install asks; and over an
-// installed link it would drop that daemon's script, so it refuses and leaves it.
-func TestInstallCapOnlyRefuses(t *testing.T) {
-	if in := runInstall(t, testRoot(t), []string{"--cap-only"}, "LOCALCODE_NODE="); in.err == nil {
-		t.Errorf("--cap-only ran without LOCALCODE_NODE=1:\n%s", in.out)
+// Every install raises the cap to a node's reserve, so every one asks to be told the machine
+// is a node, and an argument it does not take is refused rather than read as none.
+func TestInstallRefusesWithoutBeingToldItIsANode(t *testing.T) {
+	for _, args := range [][]string{nil, {"--cap-only"}} {
+		refused(t, nil, "LOCALCODE_NODE=1", args, "LOCALCODE_NODE=")
 	}
-	in := install(t)
-	again := runInstall(t, in.root, []string{"--cap-only"})
-	if again.err == nil || !strings.Contains(again.out, "com.localcode.link is installed here") {
-		t.Fatalf("--cap-only over a full install: %v\n%s", again.err, again.out)
-	}
-	for _, f := range strings.Fields(installVar(t, "LINK_FILES")) {
-		if _, err := os.Stat(filepath.Join(in.root, installVar(t, "LIBEXEC"), f)); err != nil {
-			t.Errorf("the link's %s is gone after a refused --cap-only: %v", f, err)
+	refused(t, nil, "unknown argument", []string{"--link-only"})
+	refused(t, nil, "one argument at most", []string{"--cap-only", "--link-only"})
+}
+
+// A daemon installed already and left out of this run would be broken or keep running, so the
+// install refuses over it and changes nothing: the retired link's, whose script it would
+// delete, and under --cap-only the server's, which would go on serving.
+func TestInstallRefusesOverADaemonItWouldLeaveBehind(t *testing.T) {
+	for _, tc := range []struct {
+		label, want string
+		args        []string
+	}{
+		{"com.localcode.link", "the retired USB link", nil},
+		{"com.localcode.link", "the retired USB link", []string{"--cap-only"}},
+		{"com.localcode.serve", "--cap-only would leave it serving", []string{"--cap-only"}},
+	} {
+		root := testRoot(t)
+		daemons := filepath.Join(root, "Library", "LaunchDaemons")
+		if err := os.MkdirAll(daemons, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		left := filepath.Join(daemons, tc.label+".plist")
+		if err := os.WriteFile(left, []byte("<plist/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in := runInstall(t, root, tc.args)
+		if in.err == nil || !strings.Contains(in.out, tc.want) {
+			t.Errorf("%s with %v: %v, want a refusal naming %q:\n%s", tc.label, tc.args, in.err, tc.want, in.out)
+		}
+		if got, _ := filepath.Glob(filepath.Join(daemons, "*")); !slices.Equal(got, []string{left}) {
+			t.Errorf("%s with %v: a refused install left %v", tc.label, tc.args, got)
 		}
 	}
 }
@@ -856,7 +824,7 @@ func TestInstallHoldsALockAndRecoversAnInterruptedSwap(t *testing.T) {
 			t.Errorf("%s is still there after the install: %v", left, err)
 		}
 	}
-	for _, f := range strings.Fields(installVar(t, "LINK_FILES") + " " + installVar(t, "CAP_FILES")) {
+	for _, f := range strings.Fields(installVar(t, "CAP_FILES")) {
 		if _, err := os.Stat(filepath.Join(root, installVar(t, "LIBEXEC"), f)); err != nil {
 			t.Errorf("LIBEXEC was not rebuilt whole: %v", err)
 		}
@@ -896,10 +864,10 @@ func TestInstallReloadsTheServerOnceWhenItsLogMoves(t *testing.T) {
 	if again := runInstall(t, root, nil); again.err != nil || strings.Contains(again.out, reload) {
 		t.Errorf("a second install, with the log in place, reloaded the server: %v\n%s", again.err, again.out)
 	}
-	laptop := testRoot(t)
-	writable(laptop)
-	if in := runInstall(t, laptop, []string{"--link-only"}, "MACHINE=config/machine.json"); in.err != nil || strings.Contains(in.out, reload) {
-		t.Errorf("--link-only, which installs no server, reloaded one: %v\n%s", in.err, in.out)
+	capOnly := testRoot(t)
+	writable(capOnly)
+	if in := runInstall(t, capOnly, []string{"--cap-only"}); in.err != nil || strings.Contains(in.out, reload) {
+		t.Errorf("--cap-only, which installs no server, reloaded one: %v\n%s", in.err, in.out)
 	}
 }
 
