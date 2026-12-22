@@ -1,9 +1,9 @@
 ---
 id: 0070
 title: One command shows which launch config and harness are best on this Mac
-status: Draft
+status: Submitted
 created: 2026-12-21
-submitted:
+submitted: 2026-12-22
 needs:
 ---
 
