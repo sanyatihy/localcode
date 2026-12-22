@@ -79,37 +79,23 @@ it has 4 GB more than the laptop and no desk to protect, and it serves `config/n
 which is `config/agent.env` at 49,152 with the projector off. What the plan first assumed, a
 24 GB M5 Pro that might not carry Q4_K_M at 32,768, is not this machine: it fills 163,840
 with 5.81 GB of cap to spare, and what stops it there is ingest time — see
-[the node's envelope](#the-nodes-envelope-measured-on-the-node). Its link to the laptop is a USB cable that negotiated
-USB 2 at 480 Mb/s with Thunderbolt Bridge inactive — the laptop is `en14` at 10.99.0.1/24 and
-the node `anpi2` at 10.99.0.2/24, both set by `ifconfig`, which no reboot or replug survives.
-Both ends are held by the same `com.localcode.link` daemon, reading the interface and
-address from the machine file its plist names — the node's from
-`config/machine-m5max-36gb.json` and the laptop's from `config/machine.json`, installed there
-by `install.sh --link-only`, which needs root but not `LOCALCODE_NODE=1`. It reconciles
-rather than sets, because an `AppleUSBNCMData` interface has no `networksetup` hardware port
-and nothing else restores the address. **The USB side of the node comes up with a user
-session, not at boot**: after a cold boot to the login window the laptop sees no `en14` at
-all, and it appears the moment somebody logs in on the node; it then survives that user
-logging out. Measured 2026-09-14 on the first reboot of the node. Until a Thunderbolt cable
-replaces the link, a rebooted node needs one login at its screen before the laptop can reach
-it over the cable, and the daemons it runs do not depend on that. The same happens when the
-laptop sleeps: both lids closed and reopened on 2026-09-14 left the node awake (its power
-log shows no sleep after preparation, and `disablesleep` held) but with no USB device
-presented until a login at its screen. A USB-linked node therefore survives its own lid
-closing and not the laptop's; a Thunderbolt bridge is what removes the login.
+[the node's envelope](#the-nodes-envelope-measured-on-the-node). The laptop reaches it
+over Tailscale: `~/.config/localcode/endpoint` and `~/.config/localcode/ssh` on the laptop
+name its tailnet address. When Tailscale is down, a Thunderbolt bridge is the fallback, with
+manual addresses that `networksetup` keeps and no daemon: SSH answers over it, and an SSH
+tunnel brings the model from the node's loopback to the laptop's, measured 2026-12-22. The USB
+link and its daemon are gone (0075). Both lids
+closed and reopened on 2026-09-14 left the node awake: its power log shows no sleep after
+preparation, and `disablesleep` held.
 
-**The Thunderbolt bridge needs no session, measured 2026-09-20.** A Thunderbolt cable
-replaced the USB one on 2026-09-19, with a static address on each Mac's Thunderbolt Bridge
-service from `networksetup -setmanual`, which persists without a daemon. Rebooted to the
-login window, the node answered SSH by key over the bridge one minute after boot with no
-console user, the cap daemon had applied 30,720 MiB and the serving daemon's server was
-healthy, while the node's USB device side on the same cable stayed inactive. Every row 0062
-takes is therefore `headless`, the state 0056's floor and idle record were read in. The
-committed machine files and `com.localcode.link` still name the USB addresses.
-With its own lid closed and the laptop open, the node served and passed `smoke` over the
-cable on 2026-09-15. A pulled power cable does nothing to it: the node is a MacBook and
-runs on its battery, so `autorestart` covers only a battery that has drained, and the
-recovery test is a hard restart from the power button.
+**The node needs no session, measured 2026-09-20.** Rebooted to the login window, the node
+answered SSH by key over a Thunderbolt bridge one minute after boot with no console user, the
+cap daemon had applied 30,720 MiB and the serving daemon's server was healthy. Every row 0062
+takes is therefore `headless`, the state 0056's floor and idle record were read in. With its
+own lid closed and the laptop open, the node served and passed `smoke` on 2026-09-15. A pulled
+power cable does nothing to it: the node is a MacBook and runs on its battery, so
+`autorestart` covers only a battery that has drained, and the recovery test is a hard
+restart from the power button.
 
 **A clean node is installed by `scripts/node/bootstrap.sh`**, which is the whole path from a
 new macOS to a checkout that can serve: the Command Line Tools through `softwareupdate`
@@ -151,21 +137,20 @@ login is refused with `Permission denied (publickey)`. With
 every lever applied and iCloud still signed in, the node idled at 2.60 GB anonymous and
 1.93 GB wired at the login window, against 3.98 GB and 2.05 GB before any lever.
 
-**A dedicated node serves from three LaunchDaemons** (0056, `scripts/node/`):
-`com.localcode.link` reconciles the link address at boot and every 30 s, since a replug drops it, `com.localcode.gpucap` applies the wired
-cap as root, since the sysctl needs root and no raise survives a reboot, and
-`com.localcode.serve` runs `scripts/node/serve.sh` on `config/node.env` as the serving user
-with `HOST=0.0.0.0`. `scripts/node/install.sh` substitutes the
-checkout, the serving user and the machine file's link into the plists and bootstraps them,
+**A dedicated node serves from two LaunchDaemons** (0056, `scripts/node/`):
+`com.localcode.gpucap` applies the wired cap as root, since the sysctl needs root and no
+raise survives a reboot, and `com.localcode.serve` runs `scripts/node/serve.sh` on
+`config/node.env` as the serving user with `HOST=0.0.0.0`. `scripts/node/install.sh`
+substitutes the checkout, the serving user and the machine file into the plists and
+bootstraps them,
 refusing unless `LOCALCODE_NODE=1` and refusing a value `sed` or XML would read as syntax.
-**Root runs only root-owned files.** The link and the cap run as root, so they run copies
-`install.sh` puts in `/usr/local/libexec/localcode`, root:wheel, in the repository's layout:
-`link.sh`, `cap.sh` with the `lib.sh`, `gpuraise.sh` and `gpulimit.sh` it sources and execs,
-and the machine file, which both plists name by its copy. Neither plist names the checkout or
-a working directory, and both pin `PATH` to `/usr/bin:/bin:/usr/sbin:/sbin`, since anything
-running as the owner could rewrite a file there and be run as root within one 30-second
-reconcile. Stock sudoers here sets no `secure_path`, so sudo keeps the owner's PATH: every
-script root runs, `install.sh` and `prepare.sh` among them, names `/bin/bash` and sets the
+**Root runs only root-owned files.** The cap runs as root, so it runs copies `install.sh`
+puts in `/usr/local/libexec/localcode`, root:wheel, in the repository's layout: `cap.sh` with
+the `lib.sh`, `gpuraise.sh` and `gpulimit.sh` it sources and execs, and the machine file,
+which its plist names by its copy. The plist names neither the checkout nor a working
+directory, and pins `PATH` to `/usr/bin:/bin:/usr/sbin:/sbin`, since anything running as the
+owner could rewrite a file there and be run as root at the next boot. Stock sudoers here
+sets no `secure_path`, so sudo keeps the owner's PATH: every script root runs, `install.sh` and `prepare.sh` among them, names `/bin/bash` and sets the
 system PATH as its first statement; a test may put stubs first through `LOCALCODE_TEST_PATH`,
 which none honours as root. `prepare.sh` finds Homebrew's binaries with `command -v` run as
 the serving user, so no Homebrew code runs as root. Root's python is `/usr/bin/env -i
@@ -178,17 +163,14 @@ it; a tree an interrupted install left is removed and rebuilt. Every directory a
 copies and the logs must be root's, writable by nobody else by mode or ACL, with a readable
 ACL, and not a symlink, or `install.sh` refuses; a group-writable `/Library/Logs` is refused
 too, since launchd reopens each log by path at every launch. The serving user must not be
-uid 0. `--cap-only` installs the cap's daemon alone, for a Mac that serves on demand, and
-refuses a machine with the link installed, and `--link-only` refuses one with
-`com.localcode.gpucap`: each would drop the other's files. A reserve that is not a whole number from 0 to 1024 GiB, an interface that is
-not an interface name, or an address that is not IPv4 is refused by `install.sh` and again by
-`cap.sh`, `reserve_gb` and `link.sh`, because bash arithmetic runs a command substitution
+uid 0. `--cap-only` installs the cap's daemon alone, for a Mac that serves on demand. A
+reserve that is not a whole number from 0 to 1024 GiB is refused by `install.sh` and again by
+`cap.sh` and `reserve_gb`, because bash arithmetic runs a command substitution
 inside an array subscript; `reserve_gb` returns plain decimal. A pull reaches root only when
-`install.sh` is run again; the link picks a new copy up at its next reconcile and the cap at
-the next boot. The server runs as the serving user, from the checkout, which that user may
-already write. `/Library/Logs/localcode` is root's: `link.log` and `gpucap.log` are fresh files
-every install, `serve.log` is the one file the serving user owns, and a directory anybody else
-could change is renamed aside, after which the serving daemon is reloaded once so a running
+`install.sh` is run again, and the cap picks a new copy up at the next boot. The server runs
+as the serving user, from the checkout, which that user may already write.
+`/Library/Logs/localcode` is root's: `gpucap.log` is a fresh file every install, `serve.log`
+is the one file the serving user owns, and a directory anybody else could change is renamed aside, after which the serving daemon is reloaded once so a running
 server writes to the new log. `LOCALCODE_TEST_ROOT` runs `install.sh` without root, writing
 everything under that directory and touching no launchd, and is refused under root;
 `scripts/install_test.go` checks what that run writes. CI runs Linux, so those tests run

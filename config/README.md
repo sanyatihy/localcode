@@ -44,8 +44,7 @@ only ever disagree with it.
   `cmd/eval` and `cmd/tier2`, which refuse below it. Nothing in Go carries one of these
   numbers. The code reads `min_headroom_gb`, `desk_profiles[].name` and
   `desk_profiles[].ceiling_tokens`; `reserve_gb` is read by `scripts/gpuraise.sh` and
-  `scripts/rungs.sh`, `link_interface` and `link_address` by `scripts/node/link.sh`, and none
-  of the three by anything in Go; `machine`, `note` and `why` are prose, since JSON
+  `scripts/rungs.sh`, and not by anything in Go; `machine`, `note` and `why` are prose, since JSON
   has no comments.
 - [`machine-m5max-36gb.json`](machine-m5max-36gb.json) — the dedicated node's limits (0056),
   every one of them read on the node: the idle reading the reserve is derived from, the
