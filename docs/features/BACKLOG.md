@@ -147,3 +147,6 @@ trigger nobody watches is not an idea, it is a hedge.
 - **`screen.sh` fills with sixteen repeated words** — the ladder did too until it moved to
   `scripts/ladderfill.py`: a model with an n-gram table on disk is never made to read it, so
   a filled screen flatters its ingest. Promote when: a Qwen4 candidate is screened.
+- **Stop the model when the session ends** — the launcher starts the node's model on demand
+  and leaves it running until `localcode stop`, holding about 28 GB. From 0068, dropped. Promote
+  when: an idle model has crowded out other work on the node, or the owner asks.

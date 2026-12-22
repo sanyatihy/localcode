@@ -1,7 +1,7 @@
 ---
 id: 0063
 title: Serve Splash from the node as a runtime the owner selects
-status: Draft
+status: Parked
 created: 2026-09-20
 submitted:
 needs: 0062
@@ -84,3 +84,6 @@ back, and `localcode serve -runtime llama` returns the node to what it serves to
 - [ ] `scripts/node/bootstrap.sh` installs and pins Splash, `runtimes/splash/stage.sh` stages the weights from the laptop at a named revision and verifies them, and `prepare.sh`'s firewall lever admits the forwarder
 - [ ] On the node, driven from the laptop: switch to Splash, `smoke` and one chain through the usual endpoint, stop, reboot into the same runtime, and switch back, with TECH recording each
 - [ ] README's node runbook covers choosing a runtime, staging weights and what needs `sudo`, and TECH's daemon paragraph says how one daemon serves two runtimes
+
+## Log
+- 2026-12-22 — parked: The owner deferred Splash; BACKLOG holds it as Splash with Qwen4 on the node, to be promoted when wanted
