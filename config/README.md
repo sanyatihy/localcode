@@ -49,8 +49,8 @@ only ever disagree with it.
   has no comments.
 - [`machine-m5max-36gb.json`](machine-m5max-36gb.json) — the dedicated node's limits (0056),
   every one of them read on the node: the idle reading the reserve is derived from, the
-  headroom floor its heaviest passing rung left, and one `headless` profile whose ceiling is
-  the top rung of its own ladder.
+  headroom floor, a `headless` profile whose ceiling is the top rung of its own ladder, and a
+  `shared` one for the node logged in, whose ceiling is what Qwen4 fills there.
 - [`profiles/qwen3.8.json`](profiles/qwen3.8.json) — the *model's* properties, not the
   server's: how thinking is switched, each mode's recommended sampling, where reasoning comes
   back. All three are read; a profile naming a mechanism the scorer cannot perform is refused

@@ -1,0 +1,324 @@
+package main
+
+import (
+	"strconv"
+	"strings"
+)
+
+// Value is what a cell holds: a number, or the error that stands in for one.
+type Value struct {
+	N   int
+	Err string
+}
+
+// The errors a value can be.
+const (
+	Syntax = "#SYNTAX" // the formula cannot be read
+	Div    = "#DIV"    // a division by zero
+	Cycle  = "#CYCLE"  // the cell's value needs the cell's own value
+)
+
+// Sheet is a set of named cells, each holding a formula. What a formula may be and how it is
+// evaluated is the task's, stage by stage.
+type Sheet struct {
+	cells map[string]*cell
+	evals int
+}
+
+type read struct {
+	name  string
+	value Value
+}
+
+type cell struct {
+	formula string
+	known   bool
+	value   Value
+	reads   []read
+	busy    bool
+}
+
+func NewSheet() *Sheet { return &Sheet{cells: map[string]*cell{}} }
+
+func (s *Sheet) Evaluations() int { return s.evals }
+
+func (s *Sheet) Set(name, formula string) {
+	name = strings.ToUpper(name)
+	c := s.cells[name]
+	if c == nil {
+		c = &cell{}
+		s.cells[name] = c
+	}
+	if c.formula != formula {
+		c.formula, c.known = formula, false
+	}
+}
+
+func (s *Sheet) Get(name string) Value {
+	name = strings.ToUpper(name)
+	c := s.cells[name]
+	if c == nil || c.formula == "" {
+		return Value{}
+	}
+	if c.busy {
+		return Value{Err: Cycle}
+	}
+	c.busy = true
+	defer func() { c.busy = false }()
+	if c.known {
+		same := true
+		for _, r := range c.reads {
+			if s.Get(r.name) != r.value {
+				same = false
+				break
+			}
+		}
+		if same {
+			return c.value
+		}
+	}
+	s.evals++
+	c.reads = nil
+	p := &parser{text: c.formula}
+	e := p.compare()
+	if p.space(); p.bad || p.at != len(p.text) {
+		c.value = Value{Err: Syntax}
+	} else {
+		c.value = e.eval(func(n string) Value {
+			v := s.Get(n)
+			c.reads = append(c.reads, read{n, v})
+			return v
+		})
+	}
+	c.known = true
+	return c.value
+}
+
+// expr is a parsed formula: a number, a name, an operator with two sides, unary minus, IF with
+// three, or SUM with any number.
+type expr struct {
+	op   byte // 'n', 'v', '+', '-', '*', '/', '<', '>', '=', '~' (minus), '?' (IF) or 's' (SUM)
+	n    int
+	name string
+	args []*expr
+}
+
+func (e *expr) eval(get func(string) Value) Value {
+	switch e.op {
+	case 'n':
+		return Value{N: e.n}
+	case 'v':
+		return get(e.name)
+	case '~':
+		v := e.args[0].eval(get)
+		if v.Err != "" {
+			return v
+		}
+		return Value{N: -v.N}
+	case '?':
+		c := e.args[0].eval(get)
+		switch {
+		case c.Err != "":
+			return c
+		case c.N != 0:
+			return e.args[1].eval(get)
+		}
+		return e.args[2].eval(get)
+	case 's':
+		sum := 0
+		for _, a := range e.args {
+			v := a.eval(get)
+			if v.Err != "" {
+				return v
+			}
+			sum += v.N
+		}
+		return Value{N: sum}
+	}
+	a := e.args[0].eval(get)
+	if a.Err != "" {
+		return a
+	}
+	b := e.args[1].eval(get)
+	if b.Err != "" {
+		return b
+	}
+	switch e.op {
+	case '+':
+		return Value{N: a.N + b.N}
+	case '-':
+		return Value{N: a.N - b.N}
+	case '*':
+		return Value{N: a.N * b.N}
+	case '<':
+		return truth(a.N < b.N)
+	case '>':
+		return truth(a.N > b.N)
+	case '=':
+		return truth(a.N == b.N)
+	}
+	if b.N == 0 {
+		return Value{Err: Div}
+	}
+	return Value{N: a.N / b.N}
+}
+
+func truth(b bool) Value {
+	if b {
+		return Value{N: 1}
+	}
+	return Value{}
+}
+
+// parser reads a formula. bad is set when it cannot.
+type parser struct {
+	text string
+	at   int
+	bad  bool
+}
+
+func (p *parser) space() {
+	for p.at < len(p.text) && p.text[p.at] == ' ' {
+		p.at++
+	}
+}
+
+func (p *parser) take(c byte) bool {
+	p.space()
+	if p.at < len(p.text) && p.text[p.at] == c {
+		p.at++
+		return true
+	}
+	return false
+}
+
+func (p *parser) compare() *expr {
+	left := p.sum()
+	for {
+		op := byte(0)
+		for _, c := range []byte("<>=") {
+			if op == 0 && p.take(c) {
+				op = c
+			}
+		}
+		if op == 0 {
+			return left
+		}
+		left = &expr{op: op, args: []*expr{left, p.sum()}}
+	}
+}
+
+func (p *parser) sum() *expr {
+	left := p.product()
+	for {
+		switch {
+		case p.take('+'):
+			left = &expr{op: '+', args: []*expr{left, p.product()}}
+		case p.take('-'):
+			left = &expr{op: '-', args: []*expr{left, p.product()}}
+		default:
+			return left
+		}
+	}
+}
+
+func (p *parser) product() *expr {
+	left := p.unary()
+	for {
+		switch {
+		case p.take('*'):
+			left = &expr{op: '*', args: []*expr{left, p.unary()}}
+		case p.take('/'):
+			left = &expr{op: '/', args: []*expr{left, p.unary()}}
+		default:
+			return left
+		}
+	}
+}
+
+func (p *parser) unary() *expr {
+	if p.take('-') {
+		return &expr{op: '~', args: []*expr{p.unary()}}
+	}
+	return p.atom()
+}
+
+func (p *parser) word() string {
+	p.space()
+	from := p.at
+	for p.at < len(p.text) && (isLetter(p.text[p.at]) || p.text[p.at] >= '0' && p.text[p.at] <= '9') {
+		p.at++
+	}
+	return strings.ToUpper(p.text[from:p.at])
+}
+
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+func (p *parser) atom() *expr {
+	if p.take('(') {
+		e := p.compare()
+		p.bad = !p.take(')') || p.bad
+		return e
+	}
+	word := p.word()
+	switch {
+	case word == "":
+		p.bad = true
+		return &expr{op: 'n'}
+	case !isLetter(word[0]):
+		n, err := strconv.Atoi(word)
+		p.bad = err != nil || p.bad
+		return &expr{op: 'n', n: n}
+	case word == "IF" && p.take('('):
+		e := &expr{op: '?'}
+		for _, end := range []byte{',', ',', ')'} {
+			e.args = append(e.args, p.compare())
+			p.bad = !p.take(end) || p.bad
+		}
+		return e
+	case word == "SUM" && p.take('('):
+		e := &expr{op: 's'}
+		for {
+			e.args = append(e.args, p.argument()...)
+			if !p.take(',') {
+				break
+			}
+		}
+		p.bad = !p.take(')') || p.bad
+		return e
+	}
+	return &expr{op: 'v', name: word}
+}
+
+// argument is one of SUM's: a range, which stands for its cells row by row, or a formula.
+func (p *parser) argument() []*expr {
+	at := p.at
+	from := p.word()
+	if p.take(':') {
+		to := p.word()
+		c1, r1, ok1 := corner(from)
+		c2, r2, ok2 := corner(to)
+		if !ok1 || !ok2 {
+			p.bad = true
+			return nil
+		}
+		var cells []*expr
+		for r := min(r1, r2); r <= max(r1, r2); r++ {
+			for c := min(c1, c2); c <= max(c1, c2); c++ {
+				cells = append(cells, &expr{op: 'v', name: string(c) + strconv.Itoa(r)})
+			}
+		}
+		return cells
+	}
+	p.at = at
+	return []*expr{p.compare()}
+}
+
+// corner reads a range's corner: one capital letter, then a row number from 1 with no leading 0.
+func corner(name string) (byte, int, bool) {
+	if len(name) < 2 || name[0] < 'A' || name[0] > 'Z' || name[1] == '0' {
+		return 0, 0, false
+	}
+	row, err := strconv.Atoi(name[1:])
+	return name[0], row, err == nil && row > 0
+}

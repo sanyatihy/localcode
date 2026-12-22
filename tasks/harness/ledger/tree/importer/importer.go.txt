@@ -1,0 +1,62 @@
+// Package importer reads transactions from text.
+package importer
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"ledger/money"
+	"ledger/store"
+)
+
+// ErrSyntax is a line that is not one of the forms a file has.
+var ErrSyntax = errors.New("not a line of a file")
+
+// LineError is what is wrong with a file and where.
+type LineError struct {
+	Line int
+	Err  error
+}
+
+func (e *LineError) Error() string { return fmt.Sprintf("line %d: %v", e.Line, e.Err) }
+
+// Unwrap lets errors.Is see what is wrong.
+func (e *LineError) Unwrap() error { return e.Err }
+
+// Import posts everything in a file, or nothing.
+func Import(s *store.Store, text string) error {
+	var open *store.Transaction
+	for i, line := range strings.Split(text, "\n") {
+		words := strings.Fields(line)
+		if len(words) == 0 || line[0] == '#' {
+			continue
+		}
+		if line[0] == ' ' {
+			if len(words) != 3 {
+				return &LineError{i, ErrSyntax}
+			}
+			amount, err := money.Parse(words[1])
+			if err != nil {
+				return &LineError{i, err}
+			}
+			open.Postings = append(open.Postings, store.Posting{Account: words[0], Amount: amount, Currency: words[2]})
+			continue
+		}
+		if open != nil {
+			if err := s.Post(*open); err != nil {
+				return &LineError{i, err}
+			}
+		}
+		day, err := strconv.Atoi(words[0])
+		if err != nil || len(words) != 2 {
+			return &LineError{i, ErrSyntax}
+		}
+		open = &store.Transaction{ID: words[1], Day: day}
+	}
+	if open != nil {
+		return s.Post(*open)
+	}
+	return nil
+}

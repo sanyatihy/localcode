@@ -68,18 +68,17 @@ func TestUnknownProfileNamesTheOnesThatExist(t *testing.T) {
 func TestValidateMakesEveryConfiguredPathAbsolute(t *testing.T) {
 	c := config{
 		fixture: "tasks/patch-nil-check", drivers: []string{"pi"},
-		piExtension: "harness/pi/local-provider.js",
-		ocConfig:    "harness/opencode/opencode.json",
-		ccEnv:       "harness/claude-code/claude-code.env",
-		hermesCfg:   "harness/hermes/config.yaml.reference",
-		sandbox:     "harness/offline.sb",
+		ocConfig:  "harness/opencode/opencode.json",
+		hermesCfg: "harness/hermes/config.yaml.reference",
+		sandbox:   "harness/offline.sb",
+		root:      ".",
 	}
 	if err := c.validate(); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
 	for name, got := range map[string]string{
-		"fixture": c.fixture, "pi-extension": c.piExtension, "opencode-config": c.ocConfig,
-		"claude-code-env": c.ccEnv, "hermes-config": c.hermesCfg, "sandbox-profile": c.sandbox,
+		"fixture": c.fixture, "opencode-config": c.ocConfig,
+		"hermes-config": c.hermesCfg, "sandbox-profile": c.sandbox, "root": c.root,
 	} {
 		if !filepath.IsAbs(got) {
 			t.Errorf("%s stayed relative (%q); it would resolve against the scratch checkout", name, got)
@@ -99,12 +98,15 @@ func TestBuildDriversRefusesAnUnknownName(t *testing.T) {
 	if _, err := buildDrivers(config{drivers: []string{"pi", "cursor"}}); err == nil {
 		t.Error("an unknown driver must be refused, not silently dropped from the comparison")
 	}
-	ds, err := buildDrivers(config{drivers: []string{"pi", "opencode", "hermes", "claude-code"}})
+	if _, err := buildDrivers(config{drivers: []string{"pi"}}); err == nil {
+		t.Error("a harness with its prompts off was admitted with no sandbox")
+	}
+	ds, err := buildDrivers(config{drivers: []string{"pi", "opencode", "hermes", "claude-code", "codex"}, sandbox: "p.sb"})
 	if err != nil {
 		t.Fatalf("buildDrivers: %v", err)
 	}
-	if len(ds) != 4 {
-		t.Fatalf("built %d drivers, want 4", len(ds))
+	if len(ds) != 5 {
+		t.Fatalf("built %d drivers, want 5", len(ds))
 	}
 	// Only Hermes declares a floor; a floor appearing on another changes what the
 	// comparison can say and must be a deliberate edit.

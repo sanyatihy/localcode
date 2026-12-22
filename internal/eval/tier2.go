@@ -93,6 +93,11 @@ type Tier2Task struct {
 	TestFile    string
 	AnswerName  string // filename the source takes in the scratch module
 	Instruction string
+
+	// Module replaces the three file names above for a fixture of several files, and Cases
+	// counts the hidden subtests of either shape, zero for a fixture without partial credit.
+	Module *Module
+	Cases  int
 }
 
 // bodyFence is the code block a tier-1 patch fixture shows the model inline. A harness
@@ -107,8 +112,18 @@ var bodyFence = regexp.MustCompile("(?s)\n*```(?:go|golang)?\\s*\n\\{\\{BODY\\}\
 // A fixture without a tier2 block is not a defect — a tool-call fixture is a single request
 // by nature — so callers scanning a suite skip what this refuses rather than failing.
 func Tier2From(t *Task) (Tier2Task, error) {
+	if t.Kind == "module" {
+		if len(t.Messages) != 1 {
+			return Tier2Task{}, fmt.Errorf("%s: a module's instruction is its one message", t.ID)
+		}
+		return Tier2Task{ID: t.ID, Dir: t.Module.Dir, Module: t.Module, Cases: t.Module.Cases,
+			Instruction: t.Messages[0].Content}, nil
+	}
 	if t.Kind != "patch" || t.Patch == nil {
 		return Tier2Task{}, fmt.Errorf("%s: only a patch fixture can be driven as tier 2", t.ID)
+	}
+	if len(t.Patch.Stages) > 0 {
+		return Tier2Task{}, fmt.Errorf("%s: a staged task is asked a stage at a time, and tier 2 asks once", t.ID)
 	}
 	if t.Tier2 == nil || t.Tier2.AnswerName == "" {
 		return Tier2Task{}, fmt.Errorf("%s: no tier2.answer_name, so the instruction cannot name a file", t.ID)
@@ -131,6 +146,7 @@ func Tier2From(t *Task) (Tier2Task, error) {
 		Source:      t.Patch.Source,
 		TestFile:    t.Patch.TestFile,
 		AnswerName:  t.Tier2.AnswerName,
+		Cases:       t.Patch.Cases,
 		Instruction: fmt.Sprintf("In %s: %s", t.Tier2.AnswerName, strings.TrimSpace(bodyFence.ReplaceAllString(user, "\n\n"))),
 	}, nil
 }
@@ -161,7 +177,7 @@ const DefaultBudget = 10 * time.Minute
 // outcome by running the fixture's own tests. It returns the scratch directory, which is
 // removed unless the conditions keep it.
 func RunTier2(ctx context.Context, d Driver, t Tier2Task, c Conditions) (Result, string, error) {
-	res := Result{TaskID: t.ID}
+	res := Result{TaskID: t.ID, Cases: t.Cases}
 
 	// A result rather than an error: a harness scored at a context it refuses yields
 	// either a figure for a configuration nobody can use or a failure that reads as the
@@ -182,7 +198,8 @@ func RunTier2(ctx context.Context, d Driver, t Tier2Task, c Conditions) (Result,
 	if err := stageFixture(t, work); err != nil {
 		return res, work, err
 	}
-	if err := stageTest(t, work); err != nil {
+	hidden, err := stageTest(t, work)
+	if err != nil {
 		return res, work, err
 	}
 
@@ -205,8 +222,10 @@ func RunTier2(ctx context.Context, d Driver, t Tier2Task, c Conditions) (Result,
 	// Taken away for the run and put back to score with. Every candidate has a Read tool
 	// and they differ in how much of the directory they look at, so a test left in place
 	// would be a per-harness advantage rather than a test nobody saw.
-	if err := os.Remove(filepath.Join(work, testName)); err != nil {
-		return res, work, fmt.Errorf("withhold the test: %w", err)
+	for _, name := range hidden {
+		if err := os.Remove(filepath.Join(work, name)); err != nil {
+			return res, work, fmt.Errorf("withhold the test: %w", err)
+		}
 	}
 
 	// A run whose swap grew measured the pager, which matters more here: minutes of a
@@ -253,25 +272,25 @@ func RunTier2(ctx context.Context, d Driver, t Tier2Task, c Conditions) (Result,
 
 	// Written back unconditionally, so a harness that left a file of this name behind is
 	// scored against the fixture's test rather than its own.
-	if err := stageTest(t, work); err != nil {
+	if err := dropTests(work); err != nil {
+		return res, work, fmt.Errorf("clear the harness's own tests: %w", err)
+	}
+	if _, err := stageTest(t, work); err != nil {
 		return res, work, err
 	}
 
-	out, err := goTestBounded(ctx, work)
-	switch {
-	case err == nil:
-		res.Outcome = Pass
-	case isBuildFailure(out):
-		res.Outcome, res.Detail = FailCompile, truncate(firstUseful(string(out)), 200)
-	default:
-		res.Outcome, res.Detail = FailTest, truncate(firstUseful(string(out)), 200)
-	}
+	gradeCtx, stop := context.WithTimeout(ctx, tier2TestBudget)
+	defer stop()
+	res.Outcome, res.Detail, res.CasesPassed = grade(gradeCtx, work, t.Cases, tier2TestBudget)
 	return res, work, nil
 }
 
-// goTestBounded is goTest under tier 2's own ceiling on grading a fixture.
+// tier2TestBudget is tier 2's own ceiling on grading a fixture.
+const tier2TestBudget = 120 * time.Second
+
+// goTestBounded is goTest under that ceiling.
 func goTestBounded(ctx context.Context, dir string) ([]byte, error) {
-	runCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, tier2TestBudget)
 	defer cancel()
 	return goTest(runCtx, dir)
 }
@@ -284,6 +303,12 @@ const testName = "verify_test.go"
 // stageFixture writes the module and the broken source — everything the harness is meant
 // to see. The test is staged separately by stageTest.
 func stageFixture(t Tier2Task, work string) error {
+	if t.Module != nil {
+		if _, err := copyTree(filepath.Join(t.Dir, t.Module.Tree), work); err != nil {
+			return fmt.Errorf("stage the module: %w", err)
+		}
+		return nil
+	}
 	src, err := os.ReadFile(filepath.Join(t.Dir, t.Source))
 	if err != nil {
 		return fmt.Errorf("fixture source: %w", err)
@@ -304,17 +329,25 @@ func stageFixture(t Tier2Task, work string) error {
 	return nil
 }
 
-// stageTest writes the fixture's test into the scratch module, overwriting whatever is
-// there. Called twice: once to prove the fixture is broken, once to score with.
-func stageTest(t Tier2Task, work string) error {
+// stageTest writes the fixture's tests into the scratch module, overwriting whatever is
+// there, and returns their names. Called twice: once to prove the fixture is broken, once to
+// score with.
+func stageTest(t Tier2Task, work string) ([]string, error) {
+	if t.Module != nil {
+		names, err := copyTree(filepath.Join(t.Dir, t.Module.Tests), work)
+		if err != nil {
+			return nil, fmt.Errorf("stage the hidden tests: %w", err)
+		}
+		return names, nil
+	}
 	test, err := os.ReadFile(filepath.Join(t.Dir, t.TestFile))
 	if err != nil {
-		return fmt.Errorf("fixture test: %w", err)
+		return nil, fmt.Errorf("fixture test: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(work, testName), test, 0o644); err != nil {
-		return fmt.Errorf("stage %s: %w", testName, err)
+		return nil, fmt.Errorf("stage %s: %w", testName, err)
 	}
-	return nil
+	return []string{testName}, nil
 }
 
 // goTest runs the scratch module's tests. Both tiers grade an answer this way, so they
@@ -328,8 +361,8 @@ func stageTest(t Tier2Task, work string) error {
 // everywhere: an import the model invented then fails against the module cache instead of
 // fetching, which is also the right answer for a fixture that needs no dependency.
 // denyNetwork is the other half, and it is macOS's — the machine VISION fixes.
-func goTest(ctx context.Context, dir string) ([]byte, error) {
-	name, args, done := denyNetwork("go", []string{"test", "./..."})
+func goTest(ctx context.Context, dir string, flags ...string) ([]byte, error) {
+	name, args, done := denyNetwork("go", append(append([]string{"test"}, flags...), "./..."))
 	defer done()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
@@ -364,8 +397,15 @@ func denyNetwork(name string, args []string) (string, []string, func()) {
 	if err != nil {
 		return name, args, nothing
 	}
-	const policy = "(version 1)\n(allow default)\n(deny network*)\n" +
-		"(allow network* (local ip) (remote ip \"localhost:*\"))\n"
+	// Writes are held to the temporary directories the module and the build are in and the
+	// toolchain's caches: what is graded is code a model wrote, and a harness ran it with its
+	// permission prompts off.
+	home, _ := os.UserHomeDir()
+	policy := "(version 1)\n(allow default)\n(deny network*)\n" +
+		"(allow network* (local ip) (remote ip \"localhost:*\"))\n" +
+		"(deny file-write*)\n" +
+		"(allow file-write* (subpath \"/private/var/folders\") (subpath \"/private/tmp\") (subpath \"/dev\")" +
+		fmt.Sprintf(" (subpath %q) (subpath %q))\n", filepath.Join(home, "Library", "Caches"), filepath.Join(home, ".cache"))
 	if _, err := f.WriteString(policy); err != nil {
 		_ = f.Close()
 		_ = os.Remove(f.Name())

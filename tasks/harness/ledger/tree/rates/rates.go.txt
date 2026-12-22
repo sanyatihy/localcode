@@ -1,0 +1,53 @@
+// Package rates converts between currencies.
+package rates
+
+import "errors"
+
+// ErrNoRate is Convert's answer when a currency has no rate in force.
+var ErrNoRate = errors.New("no rate")
+
+type rate struct {
+	day        int
+	millionths int64
+}
+
+// Table holds rates against one base currency.
+type Table struct {
+	base string
+	days map[string][]rate
+}
+
+// New returns a table with no rates.
+func New(base string) *Table { return &Table{base: base, days: map[string][]rate{}} }
+
+// Set gives a currency's rate from a day on.
+func (t *Table) Set(currency string, day int, millionths int64) {
+	t.days[currency] = append(t.days[currency], rate{day, millionths})
+}
+
+func (t *Table) rate(currency string, day int) (int64, bool) {
+	var last int64
+	for _, r := range t.days[currency] {
+		if r.day <= day {
+			last = r.millionths
+		}
+	}
+	return last, last != 0
+}
+
+// Convert turns an amount of one currency into another at a day's rates.
+func (t *Table) Convert(amount int64, from, to string, day int) (int64, error) {
+	a, ok := t.rate(from, day)
+	if !ok {
+		return 0, ErrNoRate
+	}
+	inBase := float64(amount) * float64(a) / 1e6
+	if to == t.base {
+		return int64(inBase + 0.5), nil
+	}
+	b, ok := t.rate(to, day)
+	if !ok {
+		return 0, ErrNoRate
+	}
+	return int64(inBase*1e6/float64(b) + 0.5), nil
+}

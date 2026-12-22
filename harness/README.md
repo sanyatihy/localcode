@@ -1,10 +1,11 @@
 # Harness configuration
 
-How each candidate harness is pointed at the local endpoint. All four work.
+How each candidate harness is pointed at the local endpoint. All five work.
 
 | harness | mechanism | where it lives | status |
 |---|---|---|---|
-| **Pi** | extension registering a provider | [`pi/local-provider.js`](pi/local-provider.js), loaded with `pi -e` | works |
+| **Pi** | extension registering a provider | [`pi/served.js`](pi/served.js), loaded with `pi -e` by `localcode pi` | works |
+| **Codex** | a provider given on its command line | `openCodex` in [`internal/harness/open.go`](../internal/harness/open.go) | works |
 | **OpenCode** | `provider` block using `@ai-sdk/openai-compatible` | [`opencode/opencode.json`](opencode/opencode.json), copied into the working dir | works |
 | **Hermes** | top-level `model:` block with `provider: custom` | [`hermes/config.yaml.reference`](hermes/config.yaml.reference), seeded into a per-run `HERMES_HOME` | [works](hermes/README.md), needs 64k |
 | **Claude Code** | environment variables, and the only Anthropic Messages client | [`claude-code/claude-code.env`](claude-code/claude-code.env) | [works](claude-code/README.md), needs a patched chat template |
@@ -48,7 +49,8 @@ and the runner refuses to call a run cold when the harness wrote nothing there.
 
 | harness | what it keeps | pointed elsewhere by |
 |---|---|---|
-| **Pi** | sessions, keyed by working directory | `--session-dir` |
+| **Pi** | settings, extensions and sessions | `--agent-dir` and `--session-dir` |
+| **Codex** | settings, sessions, memories | `CODEX_HOME` |
 | **OpenCode** | an SQLite session database; every scratch checkout lands in one project called `global` | `XDG_DATA_HOME` |
 | **Hermes** | sessions, memories and skills learned from earlier runs, all under one home | `HERMES_HOME`, seeded with [`hermes/config.yaml.reference`](hermes/config.yaml.reference) |
 | **Claude Code** | history, project state, user-level instructions | `CLAUDE_CONFIG_DIR` |
@@ -68,19 +70,24 @@ Each "works" above means the harness completed the `patch-nil-check` fixture in 
 Go module and the **unseen test passed afterwards** — not that it started, and not that it
 claimed success.
 
-All four run under `cmd/tier2`, which stages the fixture in a scratch module and scores
-what the harness left behind. One command, one endpoint, one instruction, one context:
+All of them run under `cmd/tier2`, which stages the fixture in a scratch module and scores what
+the harness left behind. One command, one endpoint, one instruction, one context:
 
-    go run ./cmd/tier2 -drivers claude-code,pi,opencode,hermes -profile unattended \
-      -endpoint http://127.0.0.1:8081 -fixture tasks/patch-nil-check
+    go run ./cmd/tier2 -offline -drivers claude-code,pi,codex \
+      -machine config/machine-m5max-36gb.json -profile shared -fixture tasks/harness/ledger -n 3
+
+Claude Code, Pi and Codex are opened as `localcode` opens them, with their own default tools and
+a shell among them. Their permission prompts are off, so they run only under `-offline`, which
+closes the network and holds writes to the scratch directories
+([`offline.sb`](offline.sb)). OpenCode and Hermes have adapters of their own.
 
 The instruction is the fixture's own, with the source it inlines for tier 1 taken out and
 the file it goes into named instead — so both tiers pose one problem and the task id on a
 row is enough to recover what was asked. `-fixtures tasks` runs every fixture that can be
 driven this way.
 
-All four produce a correct fix on `patch-nil-check` and none edits the test staged beside
-it. Served by [`config/harness.env`](../config/harness.env) at **65,536**, which is not a
+Claude Code, Pi, OpenCode and Hermes each produced a correct fix on `patch-nil-check` in 0010.
+Served by [`config/harness.env`](../config/harness.env) at **65,536**, which is not a
 capacity decision: Hermes refuses anything below 64,000, so the next rung above its floor is
 the only context all four share. 0014 measured that context as leaving the desktop unusable,
 so these are unattended runs and `cmd/tier2` records them as such.
@@ -92,9 +99,8 @@ reliable is the dearest. The incumbent stays.
 
 ## Reproducing
 
-    # Pi
-    LOCAL_OPENAI_API_KEY=local pi -p -e harness/pi/local-provider.js \
-      --provider local --model 'bartowski/Qwen3.8-27B-GGUF:Q4_K_M' --tools read,edit,write "<task>"
+    # Claude Code, Pi or Codex
+    localcode pi -p "<task>"
 
     # OpenCode — needs opencode.json in the working directory
     cp harness/opencode/opencode.json <workdir>/

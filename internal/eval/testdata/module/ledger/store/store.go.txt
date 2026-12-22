@@ -1,0 +1,156 @@
+// Package store keeps transactions.
+package store
+
+import (
+	"errors"
+	"slices"
+	"strings"
+)
+
+// What Post and Void refuse.
+var (
+	ErrEmpty      = errors.New("fewer than two postings")
+	ErrUnbalanced = errors.New("postings do not balance")
+	ErrDuplicate  = errors.New("transaction already posted")
+	ErrUnknown    = errors.New("no such transaction")
+	ErrVoided     = errors.New("transaction already voided")
+	ErrVoidDay    = errors.New("voided before it was made")
+)
+
+// Posting is one movement: positive into the account, negative out of it.
+type Posting struct {
+	Account  string
+	Amount   int64
+	Currency string
+}
+
+// Transaction is a set of postings that balance.
+type Transaction struct {
+	ID       string
+	Day      int
+	Postings []Posting
+}
+
+type entry struct {
+	Transaction
+	void bool
+	from int
+}
+
+// Store holds transactions. The zero value is ready to use.
+type Store struct {
+	entries []entry
+	byID    map[string]int
+}
+
+// Post adds a transaction.
+func (s *Store) Post(t Transaction) error {
+	if len(t.Postings) < 2 {
+		return ErrEmpty
+	}
+	sums := map[string]int64{}
+	for _, p := range t.Postings {
+		sums[p.Currency] += p.Amount
+	}
+	for _, sum := range sums {
+		if sum != 0 {
+			return ErrUnbalanced
+		}
+	}
+	if _, there := s.byID[t.ID]; there {
+		return ErrDuplicate
+	}
+	if s.byID == nil {
+		s.byID = map[string]int{}
+	}
+	t.Postings = slices.Clone(t.Postings)
+	s.byID[t.ID] = len(s.entries)
+	s.entries = append(s.entries, entry{Transaction: t})
+	return nil
+}
+
+// Void cancels a transaction from a day on.
+func (s *Store) Void(id string, day int) error {
+	i, ok := s.byID[id]
+	if !ok {
+		return ErrUnknown
+	}
+	e := &s.entries[i]
+	if e.void {
+		return ErrVoided
+	}
+	if day < e.Day {
+		return ErrVoidDay
+	}
+	e.void, e.from = true, day
+	return nil
+}
+
+// Transactions lists the transactions dated from one day to another.
+func (s *Store) Transactions(from, to int) []Transaction {
+	var out []Transaction
+	for _, e := range s.entries {
+		if e.Day >= from && e.Day <= to {
+			t := e.Transaction
+			t.Postings = slices.Clone(t.Postings)
+			out = append(out, t)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Transaction) int { return a.Day - b.Day })
+	return out
+}
+
+// Balance is what an account and those below it hold at the end of a day, by currency.
+func (s *Store) Balance(account string, day int) map[string]int64 {
+	out := map[string]int64{}
+	for _, e := range s.entries {
+		if e.Day > day || (e.void && e.from <= day) {
+			continue
+		}
+		for _, p := range e.Postings {
+			if p.Account == account || strings.HasPrefix(p.Account, account+":") {
+				out[p.Currency] += p.Amount
+			}
+		}
+	}
+	for c, v := range out {
+		if v == 0 {
+			delete(out, c)
+		}
+	}
+	return out
+}
+
+// Accounts lists every account and every account above one.
+func (s *Store) Accounts() []string {
+	seen := map[string]bool{}
+	var paths [][]string
+	for _, e := range s.entries {
+		for _, p := range e.Postings {
+			parts := strings.Split(p.Account, ":")
+			for n := 1; n <= len(parts); n++ {
+				if name := strings.Join(parts[:n], ":"); !seen[name] {
+					seen[name] = true
+					paths = append(paths, parts[:n])
+				}
+			}
+		}
+	}
+	slices.SortFunc(paths, slices.Compare[[]string])
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = strings.Join(p, ":")
+	}
+	return out
+}
+
+// Clone returns a store with the same transactions that shares nothing with this one.
+func (s *Store) Clone() *Store {
+	out := &Store{byID: map[string]int{}}
+	for i, e := range s.entries {
+		e.Postings = slices.Clone(e.Postings)
+		out.entries = append(out.entries, e)
+		out.byID[e.ID] = i
+	}
+	return out
+}

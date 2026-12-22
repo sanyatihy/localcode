@@ -1,0 +1,23 @@
+package report
+
+import (
+	"testing"
+
+	"ledger/importer"
+	"ledger/rates"
+	"ledger/store"
+)
+
+func TestStatement(t *testing.T) {
+	var s store.Store
+	if err := importer.Import(&s, "1 open\n  assets:cash 1,250.00 EUR\n  equity -1,250.00 EUR\n"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Statement(&s, rates.New("EUR"), "EUR", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "assets 1,250.00\n  cash 1,250.00\nequity -1,250.00\n"; got != want {
+		t.Fatalf("got:\n%swant:\n%s", got, want)
+	}
+}

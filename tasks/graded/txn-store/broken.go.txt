@@ -1,0 +1,154 @@
+package main
+
+import (
+	"errors"
+	"sort"
+	"strings"
+)
+
+var (
+	// ErrConflict is Commit's refusal: something the transaction relied on has changed.
+	ErrConflict = errors.New("conflict")
+	// ErrDone is returned for any use of a transaction after its Commit or Rollback.
+	ErrDone = errors.New("transaction is done")
+	// ErrSavepoint is returned for a savepoint that does not exist or no longer does.
+	ErrSavepoint = errors.New("no such savepoint")
+)
+
+// KV is one key with its value.
+type KV struct{ Key, Value string }
+
+// Store is a key-value store with snapshot transactions. It is used from one goroutine, but
+// any number of transactions may be open at once.
+//
+// A transaction sees the store as it was committed when Begin was called, with its own
+// writes over it, and nothing committed later.
+//
+// Commit makes all of a transaction's writes visible at once to transactions begun after it.
+// It returns ErrConflict, and changes nothing, when the transaction has a write to commit
+// and another transaction, committed since this one began, changed a key this one
+//   - wrote, by a Set or Delete it still holds at Commit;
+//   - read with Get, whether or not the key was there; or
+//   - could have seen in a Scan: any key with that prefix, there or not.
+//
+// To change a key is to commit a Set of it, even to the same value, or a Delete of a key that
+// was there in the store at that commit. A Delete of a key that was not there changes nothing.
+// A Get that the transaction's own write answers reads nothing from the store and cannot
+// conflict; a Scan always counts, whatever the transaction has written. A transaction that
+// holds no writes always commits, and a held Delete is a write even of an absent key.
+//
+// RollbackTo discards the writes made since a savepoint, as if they had never been, and every
+// savepoint made after it; the savepoint itself stays usable. Reads are never forgotten: one
+// made after the savepoint counts at Commit, and stays uncounted if a write since discarded
+// answered it.
+//
+// The store keeps no version it cannot need. Versions counts what it holds: for every key,
+// its latest version unless that is a deletion, and each older version some open transaction
+// can still see. A deletion is never counted.
+//
+// A transaction is over at Commit, whatever that returns, and at Rollback.
+type Store struct {
+	data map[string]string
+	seq  map[string]int
+	now  int
+}
+
+// Tx is one transaction.
+type Tx struct {
+	store  *Store
+	began  int
+	writes map[string]*string
+	reads  map[string]bool
+	saves  []map[string]*string
+	done   bool
+}
+
+// NewStore returns an empty store.
+func NewStore() *Store { return &Store{data: map[string]string{}, seq: map[string]int{}} }
+
+// Begin opens a transaction on the store as it is now.
+func (s *Store) Begin() *Tx {
+	return &Tx{store: s, began: s.now, writes: map[string]*string{}, reads: map[string]bool{}}
+}
+
+// Versions is the number of versions the store holds.
+func (s *Store) Versions() int { return len(s.data) }
+
+// Get returns the value the transaction sees under key.
+func (t *Tx) Get(key string) (string, bool, error) {
+	if v, ok := t.writes[key]; ok {
+		if v == nil {
+			return "", false, nil
+		}
+		return *v, true, nil
+	}
+	t.reads[key] = true
+	v, ok := t.store.data[key]
+	return v, ok, nil
+}
+
+// Set writes value under key.
+func (t *Tx) Set(key, value string) error {
+	t.writes[key] = &value
+	return nil
+}
+
+// Delete removes key. Deleting a key that is not there is not an error.
+func (t *Tx) Delete(key string) error {
+	t.writes[key] = nil
+	return nil
+}
+
+// Scan returns what the transaction sees under every key that starts with prefix, by key.
+func (t *Tx) Scan(prefix string) ([]KV, error) {
+	var out []KV
+	for k, v := range t.store.data {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, KV{k, v})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+// Savepoint marks this point in the transaction and returns its number: 1, 2, 3 and so on,
+// never one it has returned before.
+func (t *Tx) Savepoint() (int, error) {
+	t.saves = append(t.saves, t.writes)
+	return len(t.saves), nil
+}
+
+// RollbackTo returns to a savepoint.
+func (t *Tx) RollbackTo(savepoint int) error {
+	if savepoint > len(t.saves) {
+		return ErrSavepoint
+	}
+	t.writes = t.saves[savepoint-1]
+	return nil
+}
+
+// Commit ends the transaction and keeps its writes.
+func (t *Tx) Commit() error {
+	for k := range t.writes {
+		if t.store.seq[k] > t.began {
+			return ErrConflict
+		}
+	}
+	t.store.now++
+	for k, v := range t.writes {
+		t.store.seq[k] = t.store.now
+		if v == nil {
+			delete(t.store.data, k)
+		} else {
+			t.store.data[k] = *v
+		}
+	}
+	t.done = true
+	return nil
+}
+
+// Rollback ends the transaction and drops its writes.
+func (t *Tx) Rollback() error {
+	t.done = true
+	return nil
+}

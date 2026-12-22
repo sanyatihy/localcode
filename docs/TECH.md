@@ -1492,6 +1492,66 @@ tokens to about 6,300, in 101 and 133 s, and made no mistake: 70 fixes of 70 byt
 the key holds, both frozen files untouched, no file skipped or read twice, no swap. One job of
 one shape: its state was on disk as it went, which is what a compaction loses least.
 
+### Which settings and which harness, compared on this Mac (0070)
+
+**The served config stays as committed** ([rows](data/2026-12-21-m5max-36gb-0070-launch.jsonl)).
+`scripts/replay.py` started each config cold with 2 GB held beside it and drove the same work:
+two conversations of five 14,000-word turns, taking turns, then a reply at 24,000 tokens and a
+prompt of 236,000. The committed config, three times between the others, is the spread to beat.
+
+| config | turns, second pass | full prompt | decode | peak wired | most swapped out in a phase |
+|---|---|---|---|---|---|
+| as committed, 3 runs | 114–119 s | 265–271 s | 89–91 tok/s | 28.5 GB | 0.6 GB |
+| `UBATCH_SIZE=1024` | 111 | 251 | 89 | 29.1 | 0.6 |
+| `UBATCH_SIZE=2048` | 111 | 265 | 90 | 30.0 | 2.7 |
+| no draft head | 107 | 237 | 65 | 27.2 | 0 |
+| `CACHE_RAM=4096` | 109 | 270 | 89 | 28.5 | 2.1 |
+| `LLAMA_ARG_CTX_CHECKPOINTS=32` | 119 | 270 | 89 | 28.4 | 0.3 |
+| KV f16 | 220, a turn 68 s | 265 | 88 | 31.2 | 16 |
+
+The draft head is worth 1.4x on decode for 1.3 GB and 30 s on a full prompt. KV at f16 does not
+fit beside the held 2 GB at 262,144: it read 177,000 tokens where the others read 70,000, as
+the prompt cache lost the conversations. A batch of 1,024 read the full prompt 6% faster in its
+one run, outside the committed spread; it is the one candidate left, for 0.6 GB.
+
+**Thinking is the setting that changes answers, and off is not usable for code.** Graded tasks
+at 131,072 ([first round](data/2026-12-21-m5max-36gb-0070-quality.jsonl),
+[transaction store](data/2026-12-21-m5max-36gb-0070-txn.jsonl),
+[staged sheet](data/2026-12-21-m5max-36gb-0070-sheet.jsonl)):
+
+| setting | `txn-store` passed | its cases a run, of 11 | a `txn-store` run | `sheet` stages, of 6 |
+|---|---|---|---|---|
+| thinking off | 0 of 4 | 0, three not compiling | 25–55 s | 2, 2, 2, 2 |
+| `reasoning_effort` low | 0 of 4 | 0, 2, 0, 8 | 2.5–4 min | — |
+| high, as served | 4 of 7 | 11, 8, 0, 11, pass, pass, 0 | 5–9 min | 2, 3, 3, 2 |
+| xhigh | 6 of 8 | 11 ×4, pass, pass, 0, 0 | 5–11 min | 3, 3, 3, 6 |
+| high, KV f16 | 2 of 4 | 11, 6, 11, 0 | 6–7 min | 2, 3, 2, 2 at a 32,768 cap |
+
+xhigh leads high on both tasks and took about as long on the transaction store, but every range
+overlaps, so by the rule the two are level and high stays. It is the next setting to try. KV
+f16 is no better than q8_0, which stays. One more `txn-store` run at high failed to compile on
+a name its hidden test also declared; it is void and not counted, and the tests' own names now
+start with `vt`. The sheet's rows at a 32,768 cap a stage
+([rows](data/2026-12-21-m5max-36gb-0070-sheet-32k.jsonl)) are capped at xhigh, three runs of four
+cut off at stage 3, and measure the cap rather than the answer.
+
+**The three harnesses are level on a task of five packages**
+([rows](data/2026-12-21-m5max-36gb-0070-harness.jsonl)): `tasks/harness/ledger`, 26 hidden
+cases, three runs each in turn, at 262,144 and high, sandboxed with no network.
+
+| harness | cases, of 26 | a run | generated |
+|---|---|---|---|
+| Claude Code | 21, 26, 26 | 19–33 min | 88,000–149,000 |
+| Codex | 26, 2, 26 | 6–21 min | 26,000–97,000 |
+| Pi | 2, 26, cut off | 9–16 min | 44,000–72,000 |
+
+Claude Code is the steadiest and the dearest. Codex once stopped after five turns. Qwen4 at
+high plans a large task in one reply and has spent more than 65,000 tokens of thinking on it:
+Claude Code asks it to go on when a reply is cut off, and Pi ends the session
+([trial rows](data/2026-12-21-m5max-36gb-0070-harness-trial.jsonl)). So `localcode` gives both a
+quarter of the served context for a reply, 65,536 here, where Pi had 32,768 and failed at it
+twice; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` in a machine's own `claude-code.env` overrides it.
+
 ## llama.cpp against MLX
 
 Same model, matched by footprint — llama.cpp Q4_K_M at 17 GB against MLX 4bit at 16.1 GB —

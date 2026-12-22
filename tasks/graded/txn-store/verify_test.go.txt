@@ -1,0 +1,256 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"math/rand"
+	"strings"
+	"testing"
+)
+
+// world is the comment restated the slow way: every open transaction holds a whole copy of
+// the store, and a commit is checked against the log of every change ever made.
+type vtWorld struct {
+	now     map[string]vtMval
+	log     []vtChange
+	open    map[*vtMtx]bool
+	version int
+}
+
+type vtMval struct {
+	value string
+	id    int // the write that made it, so two versions of one value stay two
+}
+
+type vtChange struct{ key string }
+
+type vtMtx struct {
+	snap   map[string]vtMval
+	since  int
+	writes map[string]*string
+	reads  map[string]bool
+	scans  []string
+	saves  map[int]map[string]*string
+	last   int
+}
+
+func vtCopyOf[V any](m map[string]V) map[string]V {
+	out := map[string]V{}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func (w *vtWorld) begin() *vtMtx {
+	t := &vtMtx{snap: vtCopyOf(w.now), since: len(w.log), writes: map[string]*string{}, reads: map[string]bool{}, saves: map[int]map[string]*string{}}
+	w.open[t] = true
+	return t
+}
+
+func (w *vtWorld) versions() int {
+	ids := map[int]bool{}
+	for _, v := range w.now {
+		ids[v.id] = true
+	}
+	for t := range w.open {
+		for _, v := range t.snap {
+			ids[v.id] = true
+		}
+	}
+	return len(ids)
+}
+
+func (t *vtMtx) view() map[string]string {
+	out := map[string]string{}
+	for k, v := range t.snap {
+		out[k] = v.value
+	}
+	for k, v := range t.writes {
+		if v == nil {
+			delete(out, k)
+		} else {
+			out[k] = *v
+		}
+	}
+	return out
+}
+
+func (w *vtWorld) commit(t *vtMtx) error {
+	delete(w.open, t)
+	if len(t.writes) == 0 {
+		return nil
+	}
+	for _, c := range w.log[t.since:] {
+		_, wrote := t.writes[c.key]
+		hit := wrote || t.reads[c.key]
+		for _, p := range t.scans {
+			hit = hit || strings.HasPrefix(c.key, p)
+		}
+		if hit {
+			return ErrConflict
+		}
+	}
+	for k, v := range t.writes {
+		if _, there := w.now[k]; v == nil && !there {
+			continue
+		}
+		w.log = append(w.log, vtChange{k})
+		if v == nil {
+			delete(w.now, k)
+		} else {
+			w.version++
+			w.now[k] = vtMval{*v, w.version}
+		}
+	}
+	return nil
+}
+
+// features picks which operations a random run uses, so that an answer earns credit for the
+// parts it has right.
+type vtFeatures struct{ deletes, scans, saves, reads, versions, late bool }
+
+func vtDrive(t *testing.T, seed int64, f vtFeatures) {
+	t.Helper()
+	r := rand.New(rand.NewSource(seed))
+	keys := []string{"a", "ab", "abc", "b", "ba", "c"}
+	prefixes := []string{"", "a", "ab", "b", "z"}
+	for run := 0; run < 250; run++ {
+		s, w := NewStore(), &vtWorld{now: map[string]vtMval{}, open: map[*vtMtx]bool{}}
+		type pair struct {
+			real  *Tx
+			model *vtMtx
+		}
+		var live, dead []pair
+		var trace []string
+		fail := func(format string, args ...any) {
+			t.Helper()
+			t.Fatalf("%s\nafter:\n%s", fmt.Sprintf(format, args...), strings.Join(trace, "\n"))
+		}
+		for step := 0; step < 60; step++ {
+			if len(live) == 0 || (len(live) < 4 && r.Intn(6) == 0) {
+				live = append(live, pair{s.Begin(), w.begin()})
+				trace = append(trace, fmt.Sprintf("t%p = Begin()", live[len(live)-1].real))
+				continue
+			}
+			i := r.Intn(len(live))
+			p, key := live[i], keys[r.Intn(len(keys))]
+			say := func(format string, args ...any) {
+				trace = append(trace, fmt.Sprintf("t%p.", p.real)+fmt.Sprintf(format, args...))
+			}
+			switch op := r.Intn(12); {
+			case op < 3:
+				v := fmt.Sprint(r.Intn(3))
+				say("Set(%q, %q)", key, v)
+				p.model.writes[key] = &v
+				if err := p.real.Set(key, v); err != nil {
+					fail("Set: %v", err)
+				}
+			case op == 3 && f.deletes:
+				say("Delete(%q)", key)
+				p.model.writes[key] = nil
+				if err := p.real.Delete(key); err != nil {
+					fail("Delete: %v", err)
+				}
+			case op < 6 && f.reads:
+				say("Get(%q)", key)
+				want, ok := p.model.view()[key]
+				if _, own := p.model.writes[key]; !own {
+					p.model.reads[key] = true
+				}
+				if v, got, err := p.real.Get(key); err != nil || got != ok || v != want {
+					fail("Get = %q, %v, %v; want %q, %v", v, got, err, want, ok)
+				}
+			case op == 6 && f.scans:
+				prefix := prefixes[r.Intn(len(prefixes))]
+				say("Scan(%q)", prefix)
+				p.model.scans = append(p.model.scans, prefix)
+				var want []KV
+				view := p.model.view()
+				for _, k := range keys {
+					if v, ok := view[k]; ok && strings.HasPrefix(k, prefix) {
+						want = append(want, KV{k, v})
+					}
+				}
+				got, err := p.real.Scan(prefix)
+				if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+					fail("Scan = %v, %v; want %v", got, err, want)
+				}
+			case op == 7 && f.saves:
+				say("Savepoint()")
+				p.model.last++
+				p.model.saves[p.model.last] = vtCopyOf(p.model.writes)
+				if n, err := p.real.Savepoint(); err != nil || n != p.model.last {
+					fail("Savepoint = %d, %v; want %d", n, err, p.model.last)
+				}
+			case op == 8 && f.saves:
+				n := r.Intn(p.model.last + 2)
+				say("RollbackTo(%d)", n)
+				var want error = ErrSavepoint
+				if saved, ok := p.model.saves[n]; ok {
+					want = nil
+					p.model.writes = vtCopyOf(saved)
+					for id := range p.model.saves {
+						if id > n {
+							delete(p.model.saves, id)
+						}
+					}
+				}
+				if err := p.real.RollbackTo(n); !errors.Is(err, want) {
+					fail("RollbackTo = %v, want %v", err, want)
+				}
+			case op == 9:
+				say("Rollback()")
+				delete(w.open, p.model)
+				if err := p.real.Rollback(); err != nil {
+					fail("Rollback: %v", err)
+				}
+				live, dead = append(live[:i:i], live[i+1:]...), append(dead, p)
+			case op > 9:
+				say("Commit()")
+				want := w.commit(p.model)
+				if err := p.real.Commit(); !errors.Is(err, want) {
+					fail("Commit = %v, want %v", err, want)
+				}
+				live, dead = append(live[:i:i], live[i+1:]...), append(dead, p)
+			}
+			if f.versions {
+				if got, want := s.Versions(), w.versions(); got != want {
+					fail("Versions = %d, want %d", got, want)
+				}
+			}
+			if f.late && len(dead) > 0 {
+				d := dead[r.Intn(len(dead))].real
+				_, _, e1 := d.Get("a")
+				_, e2 := d.Scan("")
+				_, e3 := d.Savepoint()
+				for _, err := range []error{e1, e2, e3, d.Set("a", "x"), d.Delete("a"), d.RollbackTo(1), d.Commit(), d.Rollback()} {
+					if !errors.Is(err, ErrDone) {
+						fail("a finished transaction answered %v, want ErrDone", err)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestStore(t *testing.T) {
+	for i, c := range []struct {
+		name string
+		f    vtFeatures
+	}{
+		{"writes that conflict", vtFeatures{}},
+		{"reads", vtFeatures{reads: true}},
+		{"deletes", vtFeatures{reads: true, deletes: true}},
+		{"scans", vtFeatures{reads: true, scans: true}},
+		{"scans and deletes", vtFeatures{reads: true, scans: true, deletes: true}},
+		{"savepoints", vtFeatures{reads: true, saves: true}},
+		{"savepoints with scans and deletes", vtFeatures{reads: true, saves: true, scans: true, deletes: true}},
+		{"versions", vtFeatures{versions: true}},
+		{"versions and deletes", vtFeatures{reads: true, versions: true, deletes: true}},
+		{"use after the end", vtFeatures{reads: true, late: true}},
+		{"everything", vtFeatures{true, true, true, true, true, true}},
+	} {
+		t.Run(c.name, func(t *testing.T) { vtDrive(t, int64(i+1), c.f) })
+	}
+}

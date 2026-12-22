@@ -1,0 +1,43 @@
+package money_test
+
+import (
+	"errors"
+	"math"
+	"testing"
+
+	"ledger/money"
+)
+
+func TestMoney(t *testing.T) {
+	t.Run("reads amounts", func(t *testing.T) {
+		for in, want := range map[string]int64{"1234.56": 123456, "1,234.56": 123456, "-0.05": -5, "7": 700,
+			"-12,345,678.90": -1234567890, "0": 0, "1,000": 100000, "-1.50": -150, "0012": 1200} {
+			if got, err := money.Parse(in); err != nil || got != want {
+				t.Errorf("Parse(%q) = %d, %v; want %d", in, got, err, want)
+			}
+		}
+	})
+	t.Run("refuses what is not an amount", func(t *testing.T) {
+		for _, in := range []string{"", "-", "+5", ".50", "5.", "1.5", "1.234", "1,23", "1234,567", "1,2345", ",123",
+			"12,34,567", "1.-5", "1.+5", "--1", "1 000", "x", "1,234,.00", "92233720368547758.08", "99999999999999999999"} {
+			if got, err := money.Parse(in); !errors.Is(err, money.ErrAmount) {
+				t.Errorf("Parse(%q) = %d, %v; want ErrAmount", in, got, err)
+			}
+		}
+	})
+	t.Run("writes amounts", func(t *testing.T) {
+		for in, want := range map[int64]string{-123456: "-1,234.56", 0: "0.00", -5: "-0.05", 100000000: "1,000,000.00",
+			99999: "999.99", 100000: "1,000.00", -100: "-1.00"} {
+			if got := money.Format(in); got != want {
+				t.Errorf("Format(%d) = %q, want %q", in, got, want)
+			}
+		}
+	})
+	t.Run("reads back what it writes", func(t *testing.T) {
+		for _, n := range []int64{math.MaxInt64, math.MinInt64, math.MinInt64 + 1, -1, 1} {
+			if got, err := money.Parse(money.Format(n)); err != nil || got != n {
+				t.Errorf("%d came back as %d, %v from %q", n, got, err, money.Format(n))
+			}
+		}
+	})
+}

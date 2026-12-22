@@ -30,6 +30,8 @@ type agg struct {
 	prompt, cached  []int
 	turns           []int
 	outcomes        map[eval.Outcome]int
+	shares          int            // runs of a task that gives partial credit
+	passes          map[int]*tally // by repeat, which is what two sides are compared on
 
 	// A swapped run is void rather than slow, and a run that measured no memory cannot
 	// claim to be clean. Both are counted so the summary can say so instead of folding
@@ -45,6 +47,95 @@ type agg struct {
 	whyExcluded  string
 }
 
+// tally is one pass over the set. Sides are compared by the pass: single runs of an easy task
+// and a hard one lie so far apart that any two sides' ranges would overlap.
+type tally struct {
+	wall, out, in float64 // in is what was ingested, a reused prefix left out
+	share         float64
+	shares        int
+	tasks         []string // which tasks it ran, so that two passes are only compared like for like
+	swapped       bool     // a run of it measured the pager, and its time is no reading
+}
+
+func (a *agg) byPass(f func(*tally) float64, clean bool) []float64 {
+	var out []float64
+	for _, rep := range slices.Sorted(maps.Keys(a.passes)) {
+		if p := a.passes[rep]; !clean || !p.swapped {
+			out = append(out, f(p))
+		}
+	}
+	return out
+}
+
+// sameTasks is whether every pass of both sides ran the same tasks. A pass that missed one
+// is shorter for that, and comparing its total with a whole one measures the gap.
+func sameTasks(sides ...*agg) bool {
+	want := ""
+	for i, a := range sides {
+		for _, p := range a.passes {
+			got := strings.Join(slices.Sorted(slices.Values(p.tasks)), ",")
+			if i == 0 && want == "" {
+				want = got
+			}
+			if got != want {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// credit is each pass's mean share of the hidden cases, in points of a hundred.
+func (a *agg) credit() []float64 {
+	var out []float64
+	for _, rep := range slices.Sorted(maps.Keys(a.passes)) {
+		if p := a.passes[rep]; p.shares > 0 {
+			out = append(out, 100*p.share/float64(p.shares))
+		}
+	}
+	return out
+}
+
+// against states what a differs from base in, by the pass, and calls level what it does not:
+// with a few passes a side, ranges that overlap are no difference at all.
+func against(a, base *agg) string {
+	if !sameTasks(a, base) {
+		return "not compared: the passes do not all hold the same tasks"
+	}
+	var parts []string
+	if x, y := a.credit(), base.credit(); len(x) > 0 && len(y) > 0 {
+		parts = append(parts, verdict("hidden cases", x, y, fmt.Sprintf("%+.0f points", meanF(x)-meanF(y))))
+	}
+	for _, m := range []struct {
+		name  string
+		of    func(*tally) float64
+		clean bool // a pass that swapped is left out, as its time measured the pager
+	}{
+		{"wall", func(t *tally) float64 { return t.wall }, true},
+		{"generated", func(t *tally) float64 { return t.out }, false},
+		{"ingested", func(t *tally) float64 { return t.in }, false},
+	} {
+		x, y := a.byPass(m.of, m.clean), base.byPass(m.of, m.clean)
+		switch {
+		case len(x) == 0 || len(y) == 0:
+			parts = append(parts, m.name+" not compared: no pass without swapping")
+		case meanF(y) > 0:
+			parts = append(parts, verdict(m.name, x, y, fmt.Sprintf("×%.2f", meanF(x)/meanF(y))))
+		}
+	}
+	return strings.Join(parts, "  ")
+}
+
+func verdict(name string, x, y []float64, difference string) string {
+	switch {
+	case len(x) < 2 || len(y) < 2:
+		return name + " " + difference + " (one pass: no spread)"
+	case slices.Min(x) <= slices.Max(y) && slices.Min(y) <= slices.Max(x):
+		return name + " level"
+	}
+	return name + " " + difference
+}
+
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "report: %v\n", err)
@@ -58,7 +149,7 @@ func run(args []string, stdout, stderr *os.File) error {
 	fs.SetOutput(stderr)
 	path := fs.String("results", "results/tier1.jsonl", "results file to summarise")
 	only := fs.String("config", "", "summarise only this config label")
-	baseline := fs.String("baseline", "", "harness to report the others against, e.g. claude-code")
+	baseline := fs.String("baseline", "", "harness or config label to report the others against, e.g. claude-code")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -140,7 +231,7 @@ func run(args []string, stdout, stderr *os.File) error {
 		}
 		a := byConfig[group][key]
 		if a == nil {
-			a = &agg{outcomes: map[eval.Outcome]int{}}
+			a = &agg{outcomes: map[eval.Outcome]int{}, passes: map[int]*tally{}}
 			byConfig[group][key] = a
 		}
 
@@ -197,6 +288,28 @@ func run(args []string, stdout, stderr *os.File) error {
 		}
 		if r.Outcome == eval.Pass {
 			a.pass++
+		}
+		// A server that failed says nothing about the answer. Every other way to miss a
+		// case is a case missed, a reply cut off at its cap included.
+		pass := a.passes[r.Repeat]
+		if pass == nil {
+			pass = &tally{}
+			a.passes[r.Repeat] = pass
+		}
+		pass.wall += r.WallSeconds
+		pass.tasks = append(pass.tasks, r.TaskID)
+		pass.swapped = pass.swapped || (r.MemMeasured && r.SwapDeltaMB > swapSlackMB)
+		pass.out += float64(r.CompletionTokens)
+		pass.in += float64(r.PromptTokens)
+		// A harness's row is read off the server's counters, whose prompt count has the reused
+		// tokens left out already. A reply's own count has them in.
+		if r.Harness == "" {
+			pass.in -= float64(r.CachedTokens)
+		}
+		if r.Cases > 0 && r.Outcome != eval.FailServer {
+			pass.share += float64(r.CasesPassed) / float64(r.Cases)
+			pass.shares++
+			a.shares++
 		}
 		if valid, applies := r.ToolCallValid(); applies {
 			a.tcSeen++
@@ -268,15 +381,22 @@ func run(args []string, stdout, stderr *os.File) error {
 				_, _ = fmt.Fprintf(stdout, "  %-12s %-8s %-14s %-22s %-22s %-20s %s\n",
 					name, pass, rangeI(a.turns), rangeI(a.prompt), rangeI(a.cached),
 					rangeI(a.completion), rangeF(a.wall))
-				// A challenger that ties has lost — switching costs something — so the
-				// numbers that decide are the ratios, not the absolutes beside them.
-				if base := byConfig[cfg][*baseline]; base != nil && th != *baseline {
-					_, _ = fmt.Fprintf(stdout, "  %-12s vs %s: %s\n", "", *baseline, versus(a, base))
-				}
 			} else {
 				_, _ = fmt.Fprintf(stdout, "  %-12s %-8s %-16s %-18s %-18s %s\n",
 					th, pass, tc,
 					rangeF(a.gen), rangeI(a.completion), rangeF(a.wall))
+			}
+			if a.shares > 0 {
+				_, _ = fmt.Fprintf(stdout, "  %-12s partial credit, %% of hidden cases by the pass: %s over %d run(s)\n",
+					"", rangeF(a.credit()), a.shares)
+			}
+			// The same words for two harnesses on one config and for two configs.
+			base := byConfig[cfg][*baseline]
+			if !harnesses {
+				base = byConfig[*baseline][th]
+			}
+			if base != nil && base != a {
+				_, _ = fmt.Fprintf(stdout, "  %-12s vs %s: %s\n", "", *baseline, against(a, base))
 			}
 			if a.inadmissible > 0 {
 				_, _ = fmt.Fprintf(stdout, "  %-12s NOT ADMISSIBLE: %s\n", "", a.whyExcluded)
@@ -300,35 +420,6 @@ func run(args []string, stdout, stderr *os.File) error {
 	reportPaired(stdout, paired, *baseline)
 	_, _ = fmt.Fprintln(stdout)
 	return nil
-}
-
-// versus reads a challenger against the baseline. Pass rate is stated as a difference —
-// two more tasks passed is two more tasks — and everything else as a ratio, because what
-// the comparison turns on is proportion: half the tokens is the finding, not 1,600 fewer.
-func versus(a, base *agg) string {
-	// Tasks, when both were asked the same number of them; otherwise the rate, since a
-	// harness the profile excluded from some of them has a different denominator and a
-	// count would be comparing two different questions.
-	quality := fmt.Sprintf("pass %+d", a.pass-base.pass)
-	if a.total != base.total {
-		quality = fmt.Sprintf("pass %+.0f pp", 100*(rate(a.pass, a.total)-rate(base.pass, base.total)))
-	}
-	parts := make([]string, 0, 6)
-	parts = append(parts, quality)
-	for _, m := range []struct {
-		name    string
-		got     []int
-		against []int
-	}{
-		{"turns", a.turns, base.turns},
-		{"prompt", a.prompt, base.prompt},
-		{"cached", a.cached, base.cached},
-		{"out", a.completion, base.completion},
-	} {
-		parts = append(parts, ratio(m.name, meanI(m.got), meanI(m.against)))
-	}
-	parts = append(parts, ratio("wall", meanF(a.wall), meanF(base.wall)))
-	return strings.Join(parts, "  ")
 }
 
 // swapSlackMB is the swap growth a run is allowed before its timings are void. macOS moves
@@ -483,30 +574,6 @@ func reportPaired(stdout io.Writer, paired map[string]map[string]*pairAgg, basel
 				name, m, len(samples), tau, r, note)
 		}
 	}
-}
-
-func rate(pass, total int) float64 {
-	if total == 0 {
-		return 0
-	}
-	return float64(pass) / float64(total)
-}
-
-// ratio says "half" as ×0.50 rather than −50%, which reads the same for a doubling and a
-// halving. A baseline of zero has no ratio and says so instead of dividing.
-func ratio(name string, got, want float64) string {
-	if want == 0 {
-		return name + " n/a"
-	}
-	return fmt.Sprintf("%s ×%.2f", name, got/want)
-}
-
-func meanI(xs []int) float64 {
-	f := make([]float64, len(xs))
-	for i, x := range xs {
-		f[i] = float64(x)
-	}
-	return meanF(f)
 }
 
 func meanF(xs []float64) float64 {

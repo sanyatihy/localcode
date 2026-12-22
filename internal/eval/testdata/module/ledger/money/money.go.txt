@@ -1,0 +1,48 @@
+// Package money reads and writes amounts.
+package money
+
+import (
+	"errors"
+	"math/big"
+	"regexp"
+	"strings"
+)
+
+// ErrAmount is Parse's answer to what is not an amount.
+var ErrAmount = errors.New("not an amount")
+
+var amount = regexp.MustCompile(`^-?(\d+|\d{1,3}(,\d{3})+)(\.\d\d)?$`)
+
+// Parse reads an amount.
+func Parse(s string) (int64, error) {
+	if !amount.MatchString(s) {
+		return 0, ErrAmount
+	}
+	if !strings.Contains(s, ".") {
+		s += ".00"
+	}
+	n, ok := new(big.Int).SetString(strings.NewReplacer(",", "", ".", "").Replace(s), 10)
+	if !ok || !n.IsInt64() {
+		return 0, ErrAmount
+	}
+	return n.Int64(), nil
+}
+
+// Format writes an amount.
+func Format(cents int64) string {
+	n := big.NewInt(cents)
+	sign := ""
+	if n.Sign() < 0 {
+		sign = "-"
+		n.Neg(n)
+	}
+	digits := n.String()
+	for len(digits) < 3 {
+		digits = "0" + digits
+	}
+	whole, rest := digits[:len(digits)-2], digits[len(digits)-2:]
+	for i := len(whole) - 3; i > 0; i -= 3 {
+		whole = whole[:i] + "," + whole[i:]
+	}
+	return sign + whole + "." + rest
+}

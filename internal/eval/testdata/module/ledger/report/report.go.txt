@@ -1,0 +1,53 @@
+// Package report says what a store holds in one currency.
+package report
+
+import (
+	"fmt"
+	"strings"
+
+	"ledger/money"
+	"ledger/rates"
+	"ledger/store"
+)
+
+func worth(s *store.Store, r *rates.Table, currency, account string, day int) (int64, error) {
+	var sum int64
+	for c, amount := range s.Balance(account, day) {
+		v, err := r.Convert(amount, c, currency, day)
+		if err != nil {
+			return 0, err
+		}
+		sum += v
+	}
+	return sum, nil
+}
+
+// Statement lists what every account is worth at the end of a day.
+func Statement(s *store.Store, r *rates.Table, currency string, day int) (string, error) {
+	var b strings.Builder
+	for _, account := range s.Accounts() {
+		if len(s.Balance(account, day)) == 0 {
+			continue
+		}
+		v, err := worth(s, r, currency, account, day)
+		if err != nil {
+			return "", err
+		}
+		parts := strings.Split(account, ":")
+		fmt.Fprintf(&b, "%s%s %s\n", strings.Repeat("  ", len(parts)-1), parts[len(parts)-1], money.Format(v))
+	}
+	return b.String(), nil
+}
+
+// Change is what an account's worth changed by from one day to another, both included.
+func Change(s *store.Store, r *rates.Table, currency, account string, first, last int) (int64, error) {
+	before, err := worth(s, r, currency, account, first-1)
+	if err != nil {
+		return 0, err
+	}
+	after, err := worth(s, r, currency, account, last)
+	if err != nil {
+		return 0, err
+	}
+	return after - before, nil
+}

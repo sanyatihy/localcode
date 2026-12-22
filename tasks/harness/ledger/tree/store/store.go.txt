@@ -1,0 +1,113 @@
+// Package store keeps transactions.
+package store
+
+import (
+	"errors"
+	"sort"
+	"strings"
+)
+
+// What Post and Void refuse.
+var (
+	ErrEmpty      = errors.New("fewer than two postings")
+	ErrUnbalanced = errors.New("postings do not balance")
+	ErrDuplicate  = errors.New("transaction already posted")
+	ErrUnknown    = errors.New("no such transaction")
+	ErrVoided     = errors.New("transaction already voided")
+	ErrVoidDay    = errors.New("voided before it was made")
+)
+
+// Posting is one movement: positive into the account, negative out of it.
+type Posting struct {
+	Account  string
+	Amount   int64
+	Currency string
+}
+
+// Transaction is a set of postings that balance.
+type Transaction struct {
+	ID       string
+	Day      int
+	Postings []Posting
+}
+
+// Store holds transactions. The zero value is ready to use.
+type Store struct {
+	transactions []Transaction
+}
+
+// Post adds a transaction.
+func (s *Store) Post(t Transaction) error {
+	if len(t.Postings) < 2 {
+		return ErrEmpty
+	}
+	var sum int64
+	for _, p := range t.Postings {
+		sum += p.Amount
+	}
+	if sum != 0 {
+		return ErrUnbalanced
+	}
+	for _, other := range s.transactions {
+		if other.ID == t.ID {
+			return ErrDuplicate
+		}
+	}
+	s.transactions = append(s.transactions, t)
+	return nil
+}
+
+// Void cancels a transaction from a day on.
+func (s *Store) Void(id string, day int) error {
+	for i, t := range s.transactions {
+		if t.ID == id {
+			s.transactions = append(s.transactions[:i], s.transactions[i+1:]...)
+			return nil
+		}
+	}
+	return ErrUnknown
+}
+
+// Transactions lists the transactions dated from one day to another.
+func (s *Store) Transactions(from, to int) []Transaction {
+	sort.Slice(s.transactions, func(i, j int) bool { return s.transactions[i].Day < s.transactions[j].Day })
+	var out []Transaction
+	for _, t := range s.transactions {
+		if t.Day >= from && t.Day < to {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// Balance is what an account and those below it hold at the end of a day, by currency.
+func (s *Store) Balance(account string, day int) map[string]int64 {
+	out := map[string]int64{}
+	for _, t := range s.transactions {
+		if t.Day > day {
+			continue
+		}
+		for _, p := range t.Postings {
+			if strings.HasPrefix(p.Account, account) {
+				out[p.Currency] += p.Amount
+			}
+		}
+	}
+	return out
+}
+
+// Accounts lists every account and every account above one.
+func (s *Store) Accounts() []string {
+	seen := map[string]bool{}
+	for _, t := range s.transactions {
+		for _, p := range t.Postings {
+			seen[p.Account] = true
+		}
+	}
+	var out []string
+	for a := range seen {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return out
+}

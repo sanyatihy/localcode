@@ -1,0 +1,139 @@
+package store_test
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"testing"
+
+	"ledger/store"
+)
+
+func tx(id string, day int, postings ...store.Posting) store.Transaction {
+	return store.Transaction{ID: id, Day: day, Postings: postings}
+}
+
+func p(account string, amount int64, currency string) store.Posting {
+	return store.Posting{Account: account, Amount: amount, Currency: currency}
+}
+
+func post(t *testing.T, s *store.Store, txs ...store.Transaction) {
+	t.Helper()
+	for _, x := range txs {
+		if err := s.Post(x); err != nil {
+			t.Fatalf("Post(%v): %v", x, err)
+		}
+	}
+}
+
+func holds(t *testing.T, s *store.Store, account string, day int, want map[string]int64) {
+	t.Helper()
+	if got := s.Balance(account, day); !maps.Equal(got, want) {
+		t.Errorf("Balance(%q, %d) = %v, want %v", account, day, got, want)
+	}
+}
+
+func refused(t *testing.T, what string, got, want error) {
+	t.Helper()
+	if !errors.Is(got, want) {
+		t.Errorf("%s: %v, want %v", what, got, want)
+	}
+}
+
+func TestStore(t *testing.T) {
+	t.Run("post refuses", func(t *testing.T) {
+		var s store.Store
+		post(t, &s, tx("a", 1, p("x", 5, "EUR"), p("y", -5, "EUR")))
+		refused(t, "no postings", s.Post(tx("b", 1)), store.ErrEmpty)
+		refused(t, "one posting under a used ID", s.Post(tx("a", 1, p("x", 5, "EUR"))), store.ErrEmpty)
+		refused(t, "balanced only across currencies", s.Post(tx("b", 1, p("x", 5, "EUR"), p("y", -5, "USD"))), store.ErrUnbalanced)
+		refused(t, "unbalanced under a used ID", s.Post(tx("a", 1, p("x", 5, "EUR"), p("y", -4, "EUR"))), store.ErrUnbalanced)
+		refused(t, "a used ID", s.Post(tx("a", 2, p("x", 1, "EUR"), p("y", -1, "EUR"))), store.ErrDuplicate)
+		if err := s.Void("a", 3); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, "a voided ID", s.Post(tx("a", 2, p("x", 1, "EUR"), p("y", -1, "EUR"))), store.ErrDuplicate)
+		holds(t, &s, "x", 2, map[string]int64{"EUR": 5})
+	})
+	t.Run("void counts from its day", func(t *testing.T) {
+		var s store.Store
+		post(t, &s, tx("a", 3, p("x", 5, "EUR"), p("y", -5, "EUR")), tx("b", 4, p("x", 2, "EUR"), p("y", -2, "EUR")))
+		if err := s.Void("a", 6); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, &s, "x", 2, map[string]int64{})
+		holds(t, &s, "x", 5, map[string]int64{"EUR": 7})
+		holds(t, &s, "x", 6, map[string]int64{"EUR": 2})
+		if err := s.Void("b", 4); err != nil {
+			t.Errorf("a void on the transaction's own day: %v", err)
+		}
+		holds(t, &s, "x", 4, map[string]int64{"EUR": 5})
+	})
+	t.Run("void refuses", func(t *testing.T) {
+		var s store.Store
+		post(t, &s, tx("a", 3, p("x", 5, "EUR"), p("y", -5, "EUR")))
+		refused(t, "an unknown ID", s.Void("b", 9), store.ErrUnknown)
+		refused(t, "a day before the transaction", s.Void("a", 2), store.ErrVoidDay)
+		holds(t, &s, "x", 9, map[string]int64{"EUR": 5})
+		if err := s.Void("a", 5); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, "a second void", s.Void("a", 4), store.ErrVoided)
+		holds(t, &s, "x", 4, map[string]int64{"EUR": 5})
+	})
+	t.Run("balance takes in what is below", func(t *testing.T) {
+		var s store.Store
+		post(t, &s, tx("a", 1, p("as:cash", 5, "EUR"), p("as:cash2", 7, "EUR"), p("as:cash:till", 1, "EUR"), p("ass", -13, "EUR")),
+			tx("b", 2, p("as:cash", 3, "USD"), p("as", -3, "USD")), tx("c", 2, p("as:cash:till", -6, "EUR"), p("as:cash2", 6, "EUR")))
+		holds(t, &s, "as:cash", 1, map[string]int64{"EUR": 6})
+		holds(t, &s, "as:cash", 2, map[string]int64{"USD": 3})
+		holds(t, &s, "as", 2, map[string]int64{"EUR": 13})
+		holds(t, &s, "nowhere", 2, map[string]int64{})
+	})
+	t.Run("transactions by day", func(t *testing.T) {
+		var s store.Store
+		for i, day := range []int{5, 3, 5, 4, 3, 5, 9, 2, 5, 3, 5, 5, 3, 5, 4, 5} {
+			post(t, &s, tx(fmt.Sprintf("%d-%02d", day, i), day, p("x", 1, "EUR"), p("y", -1, "EUR")))
+		}
+		if err := s.Void("4-03", 4); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, x := range s.Transactions(3, 5) {
+			got = append(got, x.ID)
+		}
+		want := slices.Clone(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) || len(got) != 14 {
+			t.Errorf("Transactions(3, 5) = %v: %d of them, want 14 by day and then as posted", got, len(got))
+		}
+	})
+	t.Run("accounts in order", func(t *testing.T) {
+		var s store.Store
+		post(t, &s, tx("a", 9, p("a-b", 1, "EUR"), p("a:b:c", 1, "EUR"), p("z:y", -2, "EUR")), tx("b", 1, p("a:b!", 1, "EUR"), p("a", -1, "EUR")))
+		if err := s.Void("a", 9); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := s.Accounts(), []string{"a", "a:b", "a:b:c", "a:b!", "a-b", "z", "z:y"}; !slices.Equal(got, want) {
+			t.Errorf("Accounts = %q, want %q", got, want)
+		}
+	})
+	t.Run("shares no memory", func(t *testing.T) {
+		var s store.Store
+		ps := []store.Posting{p("x", 5, "EUR"), p("y", -5, "EUR")}
+		post(t, &s, store.Transaction{ID: "a", Day: 1, Postings: ps})
+		ps[0].Amount = 100
+		holds(t, &s, "x", 1, map[string]int64{"EUR": 5})
+		got := s.Transactions(1, 1)
+		if len(got) != 1 || len(got[0].Postings) != 2 {
+			t.Fatalf("Transactions(1, 1) = %v", got)
+		}
+		got[0].Postings[0].Amount, got[0].ID = 100, "b"
+		s.Balance("x", 1)["EUR"] = 100
+		holds(t, &s, "x", 1, map[string]int64{"EUR": 5})
+		if s.Transactions(1, 1)[0].ID != "a" {
+			t.Error("a transaction was renamed through what the store returned")
+		}
+	})
+}

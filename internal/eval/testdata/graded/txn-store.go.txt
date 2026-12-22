@@ -1,0 +1,272 @@
+package main
+
+import (
+	"errors"
+	"sort"
+	"strings"
+)
+
+var (
+	// ErrConflict is Commit's refusal: something the transaction relied on has changed.
+	ErrConflict = errors.New("conflict")
+	// ErrDone is returned for any use of a transaction after its Commit or Rollback.
+	ErrDone = errors.New("transaction is done")
+	// ErrSavepoint is returned for a savepoint that does not exist or no longer does.
+	ErrSavepoint = errors.New("no such savepoint")
+)
+
+// KV is one key with its value.
+type KV struct{ Key, Value string }
+
+// Store is a key-value store with snapshot transactions. It is used from one goroutine, but
+// any number of transactions may be open at once.
+//
+// A transaction sees the store as it was committed when Begin was called, with its own
+// writes over it, and nothing committed later.
+//
+// Commit makes all of a transaction's writes visible at once to transactions begun after it.
+// It returns ErrConflict, and changes nothing, when the transaction has a write to commit
+// and another transaction, committed since this one began, changed a key this one
+//   - wrote, by a Set or Delete it still holds at Commit;
+//   - read with Get, whether or not the key was there; or
+//   - could have seen in a Scan: any key with that prefix, there or not.
+//
+// To change a key is to commit a Set of it, even to the same value, or a Delete of a key that
+// was there in the store at that commit. A Delete of a key that was not there changes nothing.
+// A Get that the transaction's own write answers reads nothing from the store and cannot
+// conflict; a Scan always counts, whatever the transaction has written. A transaction that
+// holds no writes always commits, and a held Delete is a write even of an absent key.
+//
+// RollbackTo discards the writes made since a savepoint, as if they had never been, and every
+// savepoint made after it; the savepoint itself stays usable. Reads are never forgotten: one
+// made after the savepoint counts at Commit, and stays uncounted if a write since discarded
+// answered it.
+//
+// The store keeps no version it cannot need. Versions counts what it holds: for every key,
+// its latest version unless that is a deletion, and each older version some open transaction
+// can still see. A deletion is never counted.
+//
+// A transaction is over at Commit, whatever that returns, and at Rollback.
+type version struct {
+	at    int
+	value *string
+}
+
+type Store struct {
+	keys map[string][]version
+	// changed is when each key last changed, kept while a transaction that began earlier is open.
+	changed map[string]int
+	now     int
+	open    map[*Tx]bool
+}
+
+type save struct {
+	id     int
+	writes map[string]*string
+}
+
+type Tx struct {
+	store  *Store
+	began  int
+	writes map[string]*string
+	reads  map[string]bool
+	scans  []string
+	saves  []save
+	lastID int
+}
+
+func NewStore() *Store {
+	return &Store{keys: map[string][]version{}, changed: map[string]int{}, open: map[*Tx]bool{}}
+}
+
+func (s *Store) Begin() *Tx {
+	t := &Tx{store: s, began: s.now, writes: map[string]*string{}, reads: map[string]bool{}}
+	s.open[t] = true
+	return t
+}
+
+func (s *Store) Versions() int {
+	n := 0
+	for _, vs := range s.keys {
+		for _, v := range vs {
+			if v.value != nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (s *Store) prune() {
+	oldest := s.now
+	for t := range s.open {
+		oldest = min(oldest, t.began)
+	}
+	for k, vs := range s.keys {
+		var keep []version
+		for i, v := range vs {
+			needed := i == len(vs)-1
+			for t := range s.open {
+				if v.at <= t.began && (i == len(vs)-1 || t.began < vs[i+1].at) {
+					needed = true
+				}
+			}
+			if needed {
+				keep = append(keep, v)
+			}
+		}
+		if len(keep) == 1 && keep[0].value == nil {
+			delete(s.keys, k)
+		} else {
+			s.keys[k] = keep
+		}
+	}
+	for k, at := range s.changed {
+		if at <= oldest {
+			delete(s.changed, k)
+		}
+	}
+}
+
+func (s *Store) at(key string, when int) *string {
+	vs := s.keys[key]
+	for i := len(vs) - 1; i >= 0; i-- {
+		if vs[i].at <= when {
+			return vs[i].value
+		}
+	}
+	return nil
+}
+
+func (t *Tx) over() bool { return !t.store.open[t] }
+
+func (t *Tx) Get(key string) (string, bool, error) {
+	if t.over() {
+		return "", false, ErrDone
+	}
+	v, own := t.writes[key]
+	if !own {
+		t.reads[key] = true
+		v = t.store.at(key, t.began)
+	}
+	if v == nil {
+		return "", false, nil
+	}
+	return *v, true, nil
+}
+
+func (t *Tx) Set(key, value string) error {
+	if t.over() {
+		return ErrDone
+	}
+	t.writes[key] = &value
+	return nil
+}
+
+func (t *Tx) Delete(key string) error {
+	if t.over() {
+		return ErrDone
+	}
+	t.writes[key] = nil
+	return nil
+}
+
+func (t *Tx) Scan(prefix string) ([]KV, error) {
+	if t.over() {
+		return nil, ErrDone
+	}
+	t.scans = append(t.scans, prefix)
+	seen := map[string]*string{}
+	for k := range t.store.keys {
+		seen[k] = t.store.at(k, t.began)
+	}
+	for k, v := range t.writes {
+		seen[k] = v
+	}
+	var out []KV
+	for k, v := range seen {
+		if v != nil && strings.HasPrefix(k, prefix) {
+			out = append(out, KV{k, *v})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+func clone(m map[string]*string) map[string]*string {
+	out := map[string]*string{}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func (t *Tx) Savepoint() (int, error) {
+	if t.over() {
+		return 0, ErrDone
+	}
+	t.lastID++
+	t.saves = append(t.saves, save{t.lastID, clone(t.writes)})
+	return t.lastID, nil
+}
+
+func (t *Tx) RollbackTo(savepoint int) error {
+	if t.over() {
+		return ErrDone
+	}
+	for i, s := range t.saves {
+		if s.id == savepoint {
+			t.writes = clone(s.writes)
+			t.saves = t.saves[:i+1]
+			return nil
+		}
+	}
+	return ErrSavepoint
+}
+
+func (t *Tx) relied(key string) bool {
+	if _, wrote := t.writes[key]; wrote || t.reads[key] {
+		return true
+	}
+	for _, p := range t.scans {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *Tx) Commit() error {
+	if t.over() {
+		return ErrDone
+	}
+	s := t.store
+	delete(s.open, t)
+	defer s.prune()
+	if len(t.writes) == 0 {
+		return nil
+	}
+	for k, at := range s.changed {
+		if at > t.began && t.relied(k) {
+			return ErrConflict
+		}
+	}
+	s.now++
+	for k, v := range t.writes {
+		if v == nil && s.at(k, s.now) == nil {
+			continue
+		}
+		s.keys[k] = append(s.keys[k], version{s.now, v})
+		s.changed[k] = s.now
+	}
+	return nil
+}
+
+func (t *Tx) Rollback() error {
+	if t.over() {
+		return ErrDone
+	}
+	delete(t.store.open, t)
+	t.store.prune()
+	return nil
+}

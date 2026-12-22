@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -87,7 +88,7 @@ func openClaude(s Session) (Opened, error) {
 	if err != nil {
 		return Opened{}, err
 	}
-	_, output, err := declared(env)
+	output, err := replyLimit(s.Context)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -95,6 +96,7 @@ func openClaude(s Session) (Opened, error) {
 		return Opened{}, fmt.Errorf("CLAUDE_CODE_MAX_OUTPUT_TOKENS is %d and the server serves %d: "+
 			"a reply that long leaves no room for a prompt", output, s.Context)
 	}
+	env = setEnv(env, "CLAUDE_CODE_MAX_OUTPUT_TOKENS", strconv.Itoa(output))
 	env = setEnv(env, "ANTHROPIC_BASE_URL", s.Endpoint)
 	// Prompt and reply share the served context, and Claude Code compacts against this one.
 	env = setEnv(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS", strconv.Itoa(s.Context-output))
@@ -179,34 +181,31 @@ func ClaudeCodeEnvFile(root string) string {
 	return filepath.Join(root, "harness", "claude-code", "claude-code.env")
 }
 
-// declared reads the window the harness was told it has. Both numbers are needed and
-// neither is guessed: a wrong reservation is a reply cut off or a prompt refused.
-func declared(env []string) (maxContext, maxOutput int, err error) {
-	read := func(name, value string, into *int) error {
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return fmt.Errorf("%s is not a number: %q", name, value)
-		}
-		*into = n
-		return nil
+// replyLimit is how long one reply may be: a quarter of the served context, as Pi is given,
+// unless this machine's own claude-code.env names a limit. The committed file's is for the flow
+// that sources it by hand. A thinking model's reasoning counts against it, and Qwen4 at high
+// effort spent all of 32,768 planning a task of five packages, which ended the session.
+func replyLimit(context int) (int, error) {
+	local := LocalEnvFile()
+	if local == "" {
+		return context / 4, nil
 	}
-	for _, kv := range env {
-		name, value, _ := strings.Cut(kv, "=")
-		switch name {
-		case "CLAUDE_CODE_MAX_CONTEXT_TOKENS":
-			err = read(name, value, &maxContext)
-		case "CLAUDE_CODE_MAX_OUTPUT_TOKENS":
-			err = read(name, value, &maxOutput)
-		}
-		if err != nil {
-			return 0, 0, err
+	if _, err := os.Stat(local); errors.Is(err, fs.ErrNotExist) {
+		return context / 4, nil
+	}
+	vars, err := ParseEnvFile(local)
+	if err != nil {
+		return 0, err
+	}
+	limit := context / 4
+	for _, kv := range vars {
+		if value, ok := strings.CutPrefix(kv, "CLAUDE_CODE_MAX_OUTPUT_TOKENS="); ok {
+			if limit, err = strconv.Atoi(value); err != nil || limit <= 0 {
+				return 0, fmt.Errorf("%s: CLAUDE_CODE_MAX_OUTPUT_TOKENS is not a number of tokens: %q", local, value)
+			}
 		}
 	}
-	if maxContext == 0 || maxOutput == 0 {
-		return 0, 0, errors.New("claude-code.env must set both CLAUDE_CODE_MAX_CONTEXT_TOKENS " +
-			"and CLAUDE_CODE_MAX_OUTPUT_TOKENS: a session has to be told both")
-	}
-	return maxContext, maxOutput, nil
+	return limit, nil
 }
 
 // setEnv replaces a variable rather than appending a second one. Two entries for one name

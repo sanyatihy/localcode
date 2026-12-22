@@ -2,52 +2,13 @@ package harness
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/sanyatihy/localcode/internal/eval"
 )
 
-// ClaudeCode drives Anthropic's claude CLI against the local endpoint. It is the only
-// harness here that speaks the Anthropic Messages API, and the only one configured
-// entirely through environment variables — which is why its configuration is a file this
-// adapter reads rather than a flag. It also needs the server configured for it: see
-// harness/claude-code/README.md.
-type ClaudeCode struct {
-	bin     string
-	envFile string // committed environment file; every variable in it is documented
-	tools   string
-}
-
-// NewClaudeCode returns a driver reading its configuration from envFile. The tool set is
-// chosen, not accepted: all 21 tools cost 18,388 tokens of preamble against 3,711 for
-// these three, and Bash is withheld because this repo runs the tests that score the run.
-func NewClaudeCode(envFile string) *ClaudeCode {
-	return &ClaudeCode{bin: "claude", envFile: envFile, tools: "Read,Edit,Write"}
-}
-
-func (c *ClaudeCode) Name() string { return "claude-code" }
-
-func (c *ClaudeCode) Drive(ctx context.Context, r eval.Run) error {
-	env, err := EnvFromFile(c.envFile)
-	if err != nil {
-		return err
-	}
-	// History, project state and any user-level instructions live under this directory.
-	// Pointed at a fresh one, the session starts with nothing the machine has learned.
-	env = append(env, "CLAUDE_CONFIG_DIR="+r.StateDir)
-	return run(ctx, r, c.bin, env,
-		"-p", // non-interactive: process the prompt and exit
-		"--tools", c.tools,
-		"--permission-mode", "acceptEdits", // the scratch checkout is disposable
-		r.Instruction,
-	)
-}
-
-// EnvFromFile builds a child environment from the committed file, dropping every
+// envFromFile builds a child environment from the committed file, dropping every
 // ANTHROPIC_* and CLAUDE_* entry the parent carries. Dropping them is the point: a stray
 // ANTHROPIC_API_KEY outranks the file's credential, and a session launched from inside
 // Claude Code exports CLAUDE_CODE_* variables that change the tool set — one such
@@ -57,8 +18,6 @@ func (c *ClaudeCode) Drive(ctx context.Context, r eval.Run) error {
 // ~/.config/localcode/claude-code.env when it exists (0064's rule: the repository holds
 // defaults, what one machine runs is its state). Same syntax, and a variable set in both
 // takes the machine's value, since the harness reads the last entry of a name.
-func EnvFromFile(path string) ([]string, error) { return envFromFile(path, os.Environ()) }
-
 func envFromFile(path string, parent []string) ([]string, error) {
 	vars, err := parseEnvFile(path)
 	if err != nil {

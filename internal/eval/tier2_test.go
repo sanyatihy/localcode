@@ -35,12 +35,13 @@ func (f *fakeDriver) Name() string { return f.name }
 func (f *fakeDriver) Drive(_ context.Context, r Run) error {
 	f.calls++
 	f.gotDir, f.gotText, f.gotState = r.Workdir, r.Instruction, r.StateDir
-	if entries, err := os.ReadDir(r.Workdir); err == nil {
-		f.saw = nil
-		for _, e := range entries {
-			f.saw = append(f.saw, e.Name())
+	f.saw = nil
+	_ = filepath.WalkDir(r.Workdir, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			f.saw = append(f.saw, d.Name())
 		}
-	}
+		return nil
+	})
 	if f.err != nil {
 		return f.err
 	}
@@ -551,4 +552,90 @@ func (s *slowDriver) Drive(ctx context.Context, r Run) error {
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+// A module is graded by its hidden tests alone and earns credit for the cases it passes: the
+// harness sees none of them, and a test it wrote under one of their names costs it nothing.
+func TestAModuleIsGradedByItsHiddenTestsAlone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles and runs go test")
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"tree/go.mod.txt":            "module scratch\n\ngo 1.26\n",
+		"tree/a/a.go.txt":            "package a\n\nfunc One() int { return 0 }\n",
+		"tree/a/a_test.go.txt":       "package a\n",
+		"tree/b/b.go.txt":            "package b\n\nfunc Two() int { return 0 }\n",
+		"tests/a/hidden_test.go.txt": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n\tt.Run(\"one\", func(t *testing.T) {\n\t\tif One() != 1 {\n\t\t\tt.Fatal(One())\n\t\t}\n\t})\n}\n",
+		"tests/b/hidden_test.go.txt": "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {\n\tt.Run(\"two\", func(t *testing.T) {\n\t\tif Two() != 2 {\n\t\t\tt.Fatal(Two())\n\t\t}\n\t})\n}\n",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task, err := Tier2From(&Task{ID: "m", Kind: "module", Messages: []Message{{Role: "user", Content: "fix it"}},
+		Module: &Module{Dir: dir, Tree: "tree", Tests: "tests", Cases: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const right, clash = "package a\n\nfunc One() int { return 1 }\n", "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n"
+	for _, tc := range []struct {
+		name    string
+		writes  map[string]string
+		outcome Outcome
+		passed  int
+	}{
+		{"half of it right, with a test of a hidden one's name",
+			map[string]string{"a/a.go": right, "a/mine_test.go": clash}, FailTest, 1},
+		{"one package broken outright",
+			map[string]string{"a/a.go": right, "b/b.go": "package b\n\nfunc Two() int {}\n"}, FailCompile, 1},
+		{"all of it", map[string]string{"a/a.go": right, "b/b.go": "package b\n\nfunc Two() int { return 2 }\n"}, Pass, 2},
+	} {
+		d := &fakeDriver{name: "fake", writes: tc.writes}
+		res, _, err := RunTier2(context.Background(), d, task, Conditions{Desk: unattended(t)})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if res.Outcome != tc.outcome || res.CasesPassed != tc.passed || res.Cases != 2 {
+			t.Errorf("%s: %q with %d of %d (%s), want %q with %d of 2", tc.name, res.Outcome, res.CasesPassed, res.Cases, res.Detail, tc.outcome, tc.passed)
+		}
+		if slices.Contains(d.saw, "hidden_test.go") || d.gotText != "fix it" {
+			t.Errorf("%s: it was handed %q and told %q", tc.name, d.saw, d.gotText)
+		}
+	}
+}
+
+// A staged task is asked a stage at a time, which a harness given one instruction never is.
+func TestTier2RefusesAStagedTask(t *testing.T) {
+	task := &Task{ID: "s", Kind: "patch", Messages: []Message{{Role: "user", Content: "fix {{BODY}}"}},
+		Patch: &Patch{Stages: []Stage{{Run: "^TestStage1$"}}}, Tier2: &Tier2Spec{AnswerName: "a.go"}}
+	if _, err := Tier2From(task); err == nil {
+		t.Error("a staged task was driven with its first stage's instruction and graded on all of them")
+	}
+}
+
+// The grader runs outside the harness's sandbox, so a link left in the module must not carry
+// a hidden test anywhere else.
+func TestAHiddenTestIsNotWrittenThroughALink(t *testing.T) {
+	tree, work, elsewhere := t.TempDir(), t.TempDir(), t.TempDir()
+	// Nested, so that a directory would be made through the link before the file is written.
+	if err := os.MkdirAll(filepath.Join(tree, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, "a", "b", "hidden_test.go.txt"), []byte("package b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(work, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyTree(tree, work); err == nil {
+		t.Error("a hidden test was written through a link")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("the link's target was written to: %v", entries)
+	}
 }

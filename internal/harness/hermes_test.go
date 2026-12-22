@@ -40,14 +40,13 @@ func TestHermesIsAdmissibleUnattendedOnly(t *testing.T) {
 	}
 }
 
-// The other three adapters declare no floor, so no profile can exclude them. A floor
+// The other adapters declare no floor, so no profile can exclude them. A floor
 // appearing on one of them is a change to what the comparison can say and must be a
 // decision, not a side effect.
 func TestOnlyHermesDeclaresAContextFloor(t *testing.T) {
 	for _, d := range []eval.Driver{
-		NewPi("../../harness/pi/local-provider.js", "local", "model"),
+		&Launched{name: "pi"}, &Launched{name: "claude-code"}, &Launched{name: "codex"},
 		NewOpenCode("../../harness/opencode/opencode.json", "local/model"),
-		NewClaudeCode("../../harness/claude-code/claude-code.env"),
 	} {
 		if f, ok := d.(eval.ContextFloorer); ok {
 			t.Errorf("%s declares a context floor of %d", d.Name(), f.ContextFloor())

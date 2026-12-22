@@ -23,7 +23,9 @@ export default function (pi) {
         input: ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: context,
-        maxTokens: Math.min(32768, Math.floor(context / 4)),
+        // A reply's thinking counts against this, and Pi ends the session at a reply cut off:
+        // capped at 32,768, Qwen4 at high effort lost a task of five packages that way.
+        maxTokens: Math.floor(context / 4),
         ...(qwen4 && {
           thinkingLevelMap: { off: "off", minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh" },
         }),

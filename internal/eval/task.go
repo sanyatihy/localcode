@@ -21,7 +21,7 @@ const DefaultTimeoutSeconds = 120
 // noise to every number this project rests on.
 type Task struct {
 	ID        string    `json:"id"`
-	Kind      string    `json:"kind"` // toolcall | patch | retrieval
+	Kind      string    `json:"kind"` // toolcall | patch | retrieval | module
 	Messages  []Message `json:"messages"`
 	Tools     []Tool    `json:"tools,omitempty"`
 	MaxTokens int       `json:"max_tokens"`
@@ -34,6 +34,7 @@ type Task struct {
 	Expect    Expect     `json:"expect"`
 	Patch     *Patch     `json:"patch,omitempty"`
 	Retrieval *Retrieval `json:"retrieval,omitempty"`
+	Module    *Module    `json:"module,omitempty"` // tier 2 only
 
 	// Tier2 marks a fixture as drivable by a harness, and carries the one thing tier 2
 	// needs and tier 1 does not: the name the broken file takes in a scratch checkout.
@@ -94,6 +95,11 @@ type Result struct {
 	Outcome Outcome `json:"outcome"`
 	Detail  string  `json:"detail,omitempty"`
 
+	// CasesPassed of Cases is a patch task's partial credit, and Cases is zero for a task
+	// that gives none. A reply that never reached the test passed none of them.
+	CasesPassed int `json:"cases_passed,omitempty"`
+	Cases       int `json:"cases,omitempty"`
+
 	// A run whose swap grew was measuring the pager, which is void rather than slow, so
 	// it is recorded per row and flagged by the reporter rather than averaged in.
 	FreeGB      float64 `json:"free_gb"`
@@ -128,6 +134,8 @@ type Result struct {
 	// is a measurement of the cap.
 	Throttled  bool `json:"throttled,omitempty"`
 	SpeedLimit int  `json:"speed_limit,omitempty"`
+
+	reply string // the answer without its reasoning, which a staged task sends back
 }
 
 func (r Result) Passed() bool { return r.Outcome == Pass }
@@ -156,7 +164,15 @@ func LoadTask(path string) (*Task, error) {
 		if t.Patch == nil {
 			return nil, fmt.Errorf("%s: patch task needs a patch block", path)
 		}
+		if len(t.Patch.Stages) > 0 && (t.Patch.Cases != 0 || t.Patch.Stages[0].Ask != "") {
+			return nil, fmt.Errorf("%s: a staged task is graded by its stages, and its first is its own message", path)
+		}
 		t.Patch.Dir = filepath.Dir(path)
+	case "module":
+		if t.Module == nil || t.Module.Cases <= 0 {
+			return nil, fmt.Errorf("%s: module task needs a module block that counts its cases", path)
+		}
+		t.Module.Dir = filepath.Dir(path)
 	case "retrieval":
 		if t.Retrieval == nil {
 			return nil, fmt.Errorf("%s: retrieval task needs a retrieval block", path)
@@ -197,6 +213,17 @@ func (t *Task) expand() ([]Message, error) {
 // default, which for Qwen3.8 is xhigh. prof is required — how the toggle is switched and
 // where reasoning arrives are the model's properties and cannot be guessed.
 func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, effort string, prof *Profile) (Result, error) {
+	cases := 0
+	if t.Patch != nil {
+		cases = t.Patch.Cases
+	}
+	if t.Kind == "module" {
+		return Result{TaskID: t.ID, Outcome: FailServer, Detail: "not a single request"},
+			fmt.Errorf("%s: a module is for a harness: run it with cmd/tier2", t.ID)
+	}
+	if t.Patch != nil && len(t.Patch.Stages) > 0 && prof != nil {
+		return c.runStages(ctx, t, s, thinking, effort, prof)
+	}
 	if prof == nil {
 		return Result{TaskID: t.ID, Outcome: FailServer, Detail: "no model profile"},
 			errors.New("a model profile is required: it carries the thinking mechanism and where reasoning arrives")
@@ -249,7 +276,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 			// Carry the wall clock. An over-budget run is precisely the one whose
 			// duration is the finding, and recording zero both loses it and understates
 			// every total the row is summed into.
-			return Result{TaskID: t.ID, Outcome: FailOverBudget,
+			return Result{TaskID: t.ID, Outcome: FailOverBudget, Cases: cases,
 				WallSeconds: time.Since(started).Seconds(),
 				Detail:      fmt.Sprintf("exceeded its %ds budget", budget)}, nil
 		}
@@ -265,6 +292,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	// produce. Server-reported tok/s is recorded where available and never compared
 	// across backends.
 	res := Result{
+		Cases:            cases,
 		TaskID:           t.ID,
 		FreeGB:           after.FreeGB,
 		SwapDeltaMB:      after.SwapUsedMB - before.SwapUsedMB,
@@ -304,6 +332,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	// otherwise have it counted as answer text and scored as one.
 	reasoning, content := prof.ExtractReasoning(msg.ReasoningContent, msg.Content)
 	msg.Content = content
+	res.reply = content
 	res.ReasoningChars = len(reasoning)
 
 	// Before the per-kind check: a truncated reply fails those for a reason that is not
@@ -319,7 +348,7 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	case "toolcall":
 		res.Outcome, res.Detail = checkToolCall(t.Expect, msg.ToolCalls, msg.Content)
 	case "patch":
-		res.Outcome, res.Detail = runPatch(ctx, *t.Patch, extractCode(msg.Content))
+		res.Outcome, res.Detail, res.CasesPassed = scorePatch(ctx, *t.Patch, extractCode(msg.Content))
 	case "retrieval":
 		res.Outcome, res.Detail = checkRetrieval(*t.Retrieval, msg.Content)
 	default:
@@ -364,4 +393,53 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return strings.ToValidUTF8(s[:n], "") + "…"
+}
+
+// runStages asks a staged task's stages in one conversation and stops at the first that fails.
+// Each is an ordinary request scored on its own tests, and the task's row is their sum.
+func (c *Client) runStages(ctx context.Context, t *Task, s Sampling, thinking *bool, effort string, prof *Profile) (Result, error) {
+	stages := t.Patch.Stages
+	total := Result{TaskID: t.ID, Cases: len(stages), MemMeasured: true, DecodeMeasured: true}
+	msgs, err := t.expand()
+	if err != nil {
+		return Result{TaskID: t.ID, Outcome: FailServer, Detail: err.Error()}, err
+	}
+	var decodeSeconds float64
+	for i, stage := range stages {
+		if i > 0 {
+			msgs = append(msgs, Message{Role: "user", Content: stage.Ask})
+		}
+		one, patch := *t, *t.Patch
+		patch.Stages, patch.Cases, patch.Run = nil, 0, stage.Run
+		one.Patch, one.Messages = &patch, msgs
+		res, err := c.Run(ctx, &one, s, thinking, effort, prof)
+		total.WallSeconds += res.WallSeconds
+		total.PromptTokens += res.PromptTokens
+		total.CachedTokens += res.CachedTokens
+		total.CompletionTokens += res.CompletionTokens
+		total.ReasoningChars += res.ReasoningChars
+		total.SwapDeltaMB += res.SwapDeltaMB
+		total.FreeGB, total.PromptPerSecond, total.GenPerSecond = res.FreeGB, res.PromptPerSecond, res.GenPerSecond
+		total.MemMeasured = total.MemMeasured && res.MemMeasured
+		total.DecodeMeasured = total.DecodeMeasured && res.DecodeMeasured
+		decodeSeconds += res.DecodeSeconds
+		total.Throttled = total.Throttled || res.Throttled
+		// The lower the speed limit, the harder the cap: the task carries its stages' hardest.
+		if res.SpeedLimit > 0 && (total.SpeedLimit == 0 || res.SpeedLimit < total.SpeedLimit) {
+			total.SpeedLimit = res.SpeedLimit
+		}
+		if err != nil || res.Outcome != Pass {
+			total.Outcome, total.Detail = res.Outcome, truncate(fmt.Sprintf("stage %d: %s", i+1, res.Detail), 200)
+			total.DecodeMeasured = false
+			return total, err
+		}
+		total.CasesPassed++
+		msgs = append(msgs, Message{Role: "assistant", Content: res.reply})
+	}
+	total.Outcome = Pass
+	if total.DecodeMeasured && decodeSeconds > 0 {
+		total.DecodeSeconds = decodeSeconds
+		total.DecodePerSecond = float64(total.CompletionTokens) / decodeSeconds
+	}
+	return total, nil
 }

@@ -1,0 +1,83 @@
+package report_test
+
+import (
+	"errors"
+	"testing"
+
+	"ledger/rates"
+	"ledger/report"
+	"ledger/store"
+)
+
+func made(t *testing.T, days map[int][]store.Posting) *store.Store {
+	t.Helper()
+	var s store.Store
+	for day, ps := range days {
+		if err := s.Post(store.Transaction{ID: string(rune('a' + day)), Day: day, Postings: ps}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &s
+}
+
+func TestReport(t *testing.T) {
+	t.Run("statement", func(t *testing.T) {
+		s := made(t, map[int][]store.Posting{
+			1: {{Account: "as:cash:till", Amount: 150000, Currency: "EUR"}, {Account: "as-old", Amount: 5, Currency: "EUR"}, {Account: "own", Amount: -150005, Currency: "EUR"}},
+			2: {{Account: "as-old", Amount: -5, Currency: "EUR"}, {Account: "own", Amount: 5, Currency: "EUR"}},
+			3: {{Account: "later", Amount: 5, Currency: "EUR"}, {Account: "own", Amount: -5, Currency: "EUR"}}})
+		for day, want := range map[int]string{
+			0: "",
+			1: "as 1,500.00\n  cash 1,500.00\n    till 1,500.00\nas-old 0.05\nown -1,500.05\n",
+			2: "as 1,500.00\n  cash 1,500.00\n    till 1,500.00\nown -1,500.00\n",
+		} {
+			if got, err := report.Statement(s, rates.New("EUR"), "EUR", day); err != nil || got != want {
+				t.Errorf("day %d, %v:\n%swant:\n%s", day, err, got, want)
+			}
+		}
+	})
+	t.Run("statement converts one currency at a time", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 1, 500_000)
+		r.Set("GBP", 1, 500_000)
+		r.Set("USD", 2, 1_000_000)
+		s := made(t, map[int][]store.Posting{1: {{Account: "x", Amount: 1, Currency: "USD"}, {Account: "x", Amount: 1, Currency: "GBP"},
+			{Account: "x:y", Amount: 2, Currency: "EUR"}, {Account: "z", Amount: -1, Currency: "USD"}, {Account: "z", Amount: -1, Currency: "GBP"}, {Account: "w", Amount: -2, Currency: "EUR"}}})
+		if got, err := report.Statement(s, r, "EUR", 1); err != nil || got != "w -0.02\nx 0.02\n  y 0.02\nz 0.00\n" {
+			t.Errorf("day 1, %v:\n%s", err, got)
+		}
+		if got, err := report.Statement(s, r, "EUR", 2); err != nil || got != "w -0.02\nx 0.03\n  y 0.02\nz -0.01\n" {
+			t.Errorf("day 2, %v:\n%s", err, got)
+		}
+	})
+	t.Run("change", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 1, 1_000_000)
+		r.Set("USD", 4, 2_000_000)
+		s := made(t, map[int][]store.Posting{
+			1: {{Account: "x:y", Amount: 100, Currency: "USD"}, {Account: "z", Amount: -100, Currency: "USD"}},
+			3: {{Account: "x", Amount: 10, Currency: "USD"}, {Account: "z", Amount: -10, Currency: "USD"}},
+			5: {{Account: "x", Amount: 1, Currency: "EUR"}, {Account: "z", Amount: -1, Currency: "EUR"}}})
+		for _, c := range []struct {
+			first, last int
+			want        int64
+		}{{1, 1, 100}, {2, 2, 0}, {2, 3, 10}, {3, 4, 120}, {4, 4, 110}, {5, 5, 1}, {1, 9, 221}} {
+			if got, err := report.Change(s, r, "EUR", "x", c.first, c.last); err != nil || got != c.want {
+				t.Errorf("Change(x, %d, %d) = %d, %v; want %d", c.first, c.last, got, err, c.want)
+			}
+		}
+	})
+	t.Run("no rate", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 3, 1_000_000)
+		s := made(t, map[int][]store.Posting{1: {{Account: "a", Amount: 1, Currency: "EUR"}, {Account: "x", Amount: 1, Currency: "USD"},
+			{Account: "z", Amount: -1, Currency: "EUR"}, {Account: "z", Amount: -1, Currency: "USD"}}})
+		if got, err := report.Statement(s, r, "EUR", 2); !errors.Is(err, rates.ErrNoRate) || got != "" {
+			t.Errorf("Statement = %q, %v; want no text and ErrNoRate", got, err)
+		}
+		// The worth at the end of day 2 has no rate, and the one at the end of day 3 has.
+		if got, err := report.Change(s, r, "EUR", "x", 3, 3); !errors.Is(err, rates.ErrNoRate) || got != 0 {
+			t.Errorf("Change = %d, %v; want 0 and ErrNoRate", got, err)
+		}
+	})
+}
