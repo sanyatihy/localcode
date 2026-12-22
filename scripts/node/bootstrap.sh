@@ -16,7 +16,6 @@ REPO="${REPO:-https://github.com/sanyatihy/localcode.git}"
 CHECKOUT="${CHECKOUT:-$HOME/Developer/localcode}"
 LOCALCODE_REF="${LOCALCODE_REF:-main}"
 BREW="${BREW:-/opt/homebrew/bin/brew}"
-MACHINE="${MACHINE:-config/machine-m5max-36gb.json}"
 
 [ "${LOCALCODE_NODE:-}" = "1" ] || {
   echo "bootstrap: this installs a toolchain, a model server and this project into the home of" >&2
@@ -190,33 +189,12 @@ step_localcode() {
   ensure_line "$HOME/.zprofile" 'export PATH="$HOME/.local/bin:$PATH"'
 }
 
-step_link() {
-  # The link address itself is not applied here: it is a LaunchDaemon, because `ifconfig`
-  # survives neither a reboot nor a replug. This only reads what the machine file says the
-  # link is, so a missing value is found now rather than by an endpoint that never answers.
-  local iface addr
-  iface=$(machine_field link_interface)
-  addr=$(machine_field link_address)
-  skipped "the link daemon: $iface at $addr, installed by scripts/node/install.sh"
-}
-
-machine_field() { # key
-  MACHINE_FILE="$CHECKOUT/$MACHINE" KEY="$1" python3 -c '
-import json, os, sys
-path, key = os.environ["MACHINE_FILE"], os.environ["KEY"]
-try:
-    print(json.load(open(path))[key])
-except (OSError, ValueError, KeyError) as e:
-    sys.exit(f"{path}: no {key} to read ({e})")'
-}
-
 step_command_line_tools
 step_homebrew
 step_packages
 step_architecture_check
 step_checkout
 step_localcode
-step_link
 
 echo >&2
 [ -z "$DID" ] || printf 'bootstrap: this run did:\n%s' "$DID" >&2

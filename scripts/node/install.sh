@@ -1,24 +1,19 @@
 #!/bin/bash
-# Install the node's three LaunchDaemons: the link address, the GPU cap as root at boot, and
-# the server as the serving user with restart on failure.
+# Install the node's two LaunchDaemons: the GPU cap as root at boot, and the server as the
+# serving user with restart on failure.
 #
 # The plists beside this file are templates. The checkout path, the machine file, the serving
 # user, that user's home and the serving PATH are substituted here rather than committed,
 # because each is a fact about one machine and a committed one is wrong on the next.
 #
-# Root runs only root-owned files. The two daemons that run as root, the link and the cap,
-# run copies this installs under LIBEXEC, with the machine file they read, rather than the
-# checkout: the checkout is the owner's to write, and a root job reading it would hand root
-# to anything running as the owner. Rerunning this after a pull is the only way a change in
-# the repository reaches root. The server runs as the serving user, from the checkout.
+# Root runs only root-owned files. The daemon that runs as root, the cap, runs copies this
+# installs under LIBEXEC, with the machine file it reads, rather than the checkout: the
+# checkout is the owner's to write, and a root job reading it would hand root to anything
+# running as the owner. Rerunning this after a pull is the only way a change in the
+# repository reaches root. The server runs as the serving user, from the checkout.
 #
 #   sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/install.sh
-#   sudo MACHINE=config/machine.json ./scripts/node/install.sh --link-only
 #   sudo LOCALCODE_NODE=1 ./scripts/node/install.sh --cap-only
-#
-# --link-only installs the link daemon and nothing else, which is what the laptop end of the
-# cable needs: it loses its address on a replug too, and `networksetup` cannot manage that
-# interface either. It is not a node's configuration, so it does not ask to be told it is one.
 
 # The system's own tools only, before anything else is looked up: this runs as root, and sudo
 # here keeps the owner's PATH, whose Homebrew prefix and the like belong to the owner — its
@@ -34,30 +29,27 @@ cd "$(dirname "$0")/../.."
 # Fixed rather than read from the environment: where root's copies live is the guarantee,
 # and every directory above it is checked to be root's before anything is copied there.
 LIBEXEC=/usr/local/libexec/localcode
-# What each root daemon runs, sources or execs, relative to the checkout and to LIBEXEC: the
+# What the root daemon runs, sources or execs, relative to the checkout and to LIBEXEC: the
 # copies keep the repository's layout, so the scripts' own `cd "$(dirname "$0")/../.."`
-# lands in LIBEXEC. scripts/scripts_test.go runs each daemon from a copy of exactly these.
-LINK_FILES="scripts/node/link.sh"
+# lands in LIBEXEC. scripts/install_test.go runs the daemon from a copy of exactly these.
 CAP_FILES="scripts/node/cap.sh scripts/lib.sh scripts/gpuraise.sh scripts/gpulimit.sh"
 
 # Which daemons this run installs. --cap-only is a Mac that raises the GPU cap at every boot
 # and starts its server on demand: no serving daemon, and nothing bound beyond loopback.
-LINK=1 CAP=1 SERVER=1
+SERVER=1
 case "${1:-}" in
-  --link-only) CAP=0 SERVER=0 ;;
-  --cap-only) LINK=0 SERVER=0 ;;
+  --cap-only) SERVER=0 ;;
   "") ;;
-  *) echo "install: unknown argument: $1 (only --link-only or --cap-only)" >&2; exit 2 ;;
+  *) echo "install: unknown argument: $1 (only --cap-only)" >&2; exit 2 ;;
 esac
 
-# The full install takes over the machine: the GPU cap leaves the system side a node's
-# reserve rather than a desk's, and the server starts at boot and is restarted when it fails.
-# Neither belongs on a machine anyone works at, and neither is undone by a reboot. An address
-# on an interface ruins nothing, so --link-only does not ask.
-[ "$CAP" = 0 ] || [ "${LOCALCODE_NODE:-}" = "1" ] || {
+# The install takes over the machine: the GPU cap leaves the system side a node's reserve
+# rather than a desk's, and the server starts at boot and is restarted when it fails. Neither
+# belongs on a machine anyone works at, and neither is undone by a reboot.
+[ "${LOCALCODE_NODE:-}" = "1" ] || {
   echo "install: this caps the GPU and serves the model at every boot, which is a dedicated node's" >&2
   echo "         configuration and would take over a machine somebody works at. Set LOCALCODE_NODE=1" >&2
-  echo "         on the node to confirm that is what this machine is, or pass --link-only." >&2
+  echo "         on the node to confirm that is what this machine is." >&2
   exit 2; }
 
 # LOCALCODE_TEST_ROOT is scripts/scripts_test.go's: it runs this script without root, with
@@ -146,20 +138,6 @@ as_uid() { # uid cmd...
   if [ -n "$R" ]; then "$@"; else sudo -u "#$uid" -- "$@"; fi
 }
 
-# A machine running the full install keeps it: --link-only builds LIBEXEC with the link's files
-# alone, which would delete the cap's script and machine file from under its daemon.
-if [ "$CAP" = 0 ] && [ -e "$R/Library/LaunchDaemons/com.localcode.gpucap.plist" ]; then
-  echo "install: com.localcode.gpucap is installed here, so this machine takes the full install;" >&2
-  echo "         run this without --link-only, with LOCALCODE_NODE=1" >&2
-  exit 2
-fi
-# The same the other way: --cap-only would delete the link's script from under its daemon.
-if [ "$LINK" = 0 ] && [ -e "$R/Library/LaunchDaemons/com.localcode.link.plist" ]; then
-  echo "install: com.localcode.link is installed here, so --cap-only would drop the script it runs;" >&2
-  echo "         run this without --cap-only, or remove that daemon first" >&2
-  exit 2
-fi
-
 # What the caller named, read before the defaults below replace it: blanking these first is
 # how SERVE_USER and SERVE_PATH were ignored whatever the command line said.
 ASKED_USER="${SERVE_USER:-}"
@@ -214,10 +192,9 @@ if [ -n "$R" ] && [ "$INVOKER_UID" != "$(id -u)" ]; then
   exit 2
 fi
 
-# The link is the machine file's, not this script's: scripts/node/link.sh reads it at every
-# reconcile, from the root-owned copy the daemon's own environment names — which is how one
-# daemon holds both ends of the cable. Its copy is named by its basename under LIBEXEC/config,
-# so that name is held to a plain JSON file's.
+# The reserve is the machine file's, not this script's: scripts/node/cap.sh reads it at boot,
+# from the root-owned copy the daemon's own environment names. That copy is named by its
+# basename under LIBEXEC/config, so that name is held to a plain JSON file's.
 MACHINE="${MACHINE:-config/machine-m5max-36gb.json}"
 MACHINE_NAME=$(basename "$MACHINE")
 case "$MACHINE_NAME" in
@@ -231,7 +208,7 @@ esac
 # between a boot and a served model.
 for field in "checkout path=$PWD" "machine file=$MACHINE" "serving user=$SERVE_USER" \
              "home=$SERVE_HOME" "PATH=$SERVE_PATH"; do
-  [ -n "${field#*=}" ] || continue   # unset in --link-only, and substituted into nothing
+  [ -n "${field#*=}" ] || continue   # unset in --cap-only, and substituted into nothing
   case "${field#*=}" in
     *'|'*|*'&'*|*'<'*|*'>'*|*'"'*|*[[:space:]]*)
       echo "install: the ${field%%=*} holds a character XML reads as syntax: ${field#*=}" >&2
@@ -278,10 +255,7 @@ if [ -L "$R$LIBEXEC" ] || { [ -e "$R$LIBEXEC" ] && [ ! -d "$R$LIBEXEC" ]; }; the
   exit 2
 fi
 NEW_LIBEXEC=$(mktemp -d "$(dirname "$R$LIBEXEC")/.localcode.XXXXXX")
-root_files=""
-[ "$LINK" = 0 ] || root_files="$LINK_FILES"
-[ "$CAP" = 0 ] || root_files="$root_files $CAP_FILES"
-for f in $root_files; do
+for f in $CAP_FILES; do
   mkdir -p "$NEW_LIBEXEC/$(dirname "$f")"
   mode=644
   if [ -x "$f" ]; then mode=755; fi
@@ -293,35 +267,23 @@ mkdir -p "$NEW_LIBEXEC/config"
 as_uid "$INVOKER_UID" cat -- "$MACHINE" > "$NEW_LIBEXEC/config/$MACHINE_NAME"
 chmod 644 "$NEW_LIBEXEC/config/$MACHINE_NAME"
 # The bytes just copied, which are the ones installed, are checked for what root does with
-# them, to fail now rather than in a log nobody is watching: link.sh hands the interface and
-# address to ifconfig, and cap.sh does arithmetic with reserve_gb, which the cap needs. Both
-# scripts check again, since this is not the only way a file reaches them. -I because the
-# working directory, the checkout, would otherwise come first on root's import path; env -i
-# because Apple's python3 is a shim that DEVELOPER_DIR and its like redirect.
-link=$(/usr/bin/env -i /usr/bin/python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" "$(( 1 - CAP ))" <<'PY'
-import ipaddress, json, re, sys
-copy, name, link_only = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+# them, to fail now rather than in a log nobody is watching: cap.sh does arithmetic with
+# reserve_gb, and checks it again, since this is not the only way a file reaches it. -I
+# because the working directory, the checkout, would otherwise come first on root's import
+# path; env -i because Apple's python3 is a shim that DEVELOPER_DIR and its like redirect.
+/usr/bin/env -i /usr/bin/python3 -I - "$NEW_LIBEXEC/config/$MACHINE_NAME" "$MACHINE" <<'PY'
+import json, sys
+copy, name = sys.argv[1], sys.argv[2]
 try:
-    m = json.load(open(copy))
-    iface, addr = m["link_interface"], m["link_address"]
-    if not isinstance(iface, str) or not re.fullmatch(r"[a-z][a-z0-9]{0,14}", iface):
-        raise ValueError(f"link_interface {iface!r} is not an interface name")
-    if not isinstance(addr, str):
-        raise ValueError(f"link_address {addr!r} is not an address")
-    ipaddress.IPv4Address(addr)
-    if not link_only or "reserve_gb" in m:
-        r = m["reserve_gb"]
-        if type(r) is not int or not 0 <= r <= 1024:
-            raise ValueError(f"reserve_gb {r!r} is not a whole number of GiB from 0 to 1024")
-    print(iface, addr)
+    r = json.load(open(copy))["reserve_gb"]
+    if type(r) is not int or not 0 <= r <= 1024:
+        raise ValueError(f"reserve_gb {r!r} is not a whole number of GiB from 0 to 1024")
 except (OSError, ValueError, KeyError, TypeError) as e:
     sys.exit(f"install: {name}: refused ({e})")
 PY
-)
-read -r LINK_IF LINK_ADDR <<<"$link"
 own -R root:wheel "$NEW_LIBEXEC"
 chmod 755 "$NEW_LIBEXEC"
-# Two renames, not one: the link's reconcile in between finds no script and fails once.
+# Two renames, not one: mv onto a directory moves into it rather than replacing it.
 OLD_LIBEXEC=""
 if [ -e "$R$LIBEXEC" ]; then
   OLD_LIBEXEC="$NEW_LIBEXEC.old"
@@ -330,14 +292,14 @@ fi
 mv "$NEW_LIBEXEC" "$R$LIBEXEC"
 NEW_LIBEXEC=""
 [ -z "$OLD_LIBEXEC" ] || rm -rf "$OLD_LIBEXEC"
-echo "install: root's copies of $root_files and $MACHINE are in $LIBEXEC" >&2
+echo "install: root's copies of $CAP_FILES and $MACHINE are in $LIBEXEC" >&2
 
 # The daemons write here as two different users, and launchd opens each log by its path at
-# every launch, as root for the link and the cap. So the directory and every one above it are
-# root's alone: one the serving user owned, or could rename, let that user put a symlink or a
-# hard link where link.log or gpucap.log goes, and root's output would be appended to whatever
-# it named. /Library/Logs is checked rather than assumed: where it is group-writable, as it
-# may be for admin, this refuses rather than writes there.
+# every launch, as root for the cap. So the directory and every one above it are root's
+# alone: one the serving user owned, or could rename, let that user put a symlink or a hard
+# link where gpucap.log goes, and root's output would be appended to whatever it named.
+# /Library/Logs is checked rather than assumed: where it is group-writable, as it may be for
+# admin, this refuses rather than writes there.
 # An earlier install gave the directory to the serving user, and one anybody else could change
 # is no better. Its parent is root's alone, so it is renamed aside whole, never walked, and a
 # fresh one made in its place. A running server still writes to the serve.log it opened in
@@ -352,22 +314,17 @@ fi
 [ -d "$LOGS" ] || mkdir -m 755 "$LOGS"
 own root:wheel "$LOGS"
 root_alone "$LOGS"
-# Root's logs are fresh files every install: one kept could be the serving user's from when
+# Root's log is a fresh file every install: one kept could be the serving user's from when
 # the directory was theirs, held open by them, or a link to something else.
-root_logs=""
-[ "$LINK" = 0 ] || root_logs="link.log"
-[ "$CAP" = 0 ] || root_logs="$root_logs gpucap.log"
-for log in $root_logs serve.log; do
+for log in gpucap.log serve.log; do
   if [ -d "$LOGS/$log" ] && [ ! -L "$LOGS/$log" ]; then
     echo "install: $LOGS/$log is a directory; remove it, then run this again" >&2
     exit 2
   fi
 done
-for log in $root_logs; do
-  rm -f "$LOGS/$log"
-  : > "$LOGS/$log"
-  own root:wheel "$LOGS/$log"
-done
+rm -f "$LOGS/gpucap.log"
+: > "$LOGS/gpucap.log"
+own root:wheel "$LOGS/gpucap.log"
 # The server's log is the one file the serving user owns here, made because that user cannot
 # create one. Kept across installs when it is a plain file with one link, because a server
 # left running writes to the one it opened.
@@ -406,12 +363,8 @@ if [ "$FIRST_SERVE_INSTALL" = 1 ]; then
   echo "install: the serving switch is $SERVE_SWITCH; removing it stops the server" >&2
 fi
 
-# The link first: an address the laptop can reach is what makes a failure of either of the
-# others visible from anywhere but the node's own console, which it does not have.
-LABELS=""
-[ "$LINK" = 0 ] || LABELS="com.localcode.link"
-[ "$CAP" = 0 ] || LABELS="$LABELS com.localcode.gpucap"
-[ "$SERVER" = 0 ] || LABELS="$LABELS com.localcode.serve"
+LABELS="com.localcode.gpucap com.localcode.serve"
+[ "$SERVER" = 1 ] || LABELS="com.localcode.gpucap"
 
 [ -z "$R" ] || mkdir -p "$R/Library/LaunchDaemons"
 PLIST_STAGE=$(mktemp -d /tmp/localcode-plist.XXXXXX)
@@ -462,6 +415,5 @@ for label in $LABELS; do
   echo "install: installed $dst" >&2
 done
 
-[ "$LINK" = 0 ] || echo "install: the link is $LINK_IF at $LINK_ADDR, from $ROOT_MACHINE; it reconciles every 30 s" >&2
-[ "$CAP" = 0 ] || echo "install: the cap applies at boot; check /Library/Logs/localcode/gpucap.log now" >&2
+echo "install: the cap applies at boot; check /Library/Logs/localcode/gpucap.log now" >&2
 [ "$SERVER" = 0 ] || echo "install: the server logs to /Library/Logs/localcode/serve.log" >&2
