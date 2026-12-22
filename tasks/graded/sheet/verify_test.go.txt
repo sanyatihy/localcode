@@ -9,21 +9,23 @@ import (
 
 // step sets a cell when it has a formula, and otherwise gets one and says what it must be and
 // how many evaluations that must take. A count below zero is not checked.
-type step struct {
+type vtStep struct {
 	cell, formula string
 	want          Value
 	evals         int
 }
 
-func set(cell, formula string) step { return step{cell: cell, formula: formula, evals: -2} }
+func vtSet(cell, formula string) vtStep { return vtStep{cell: cell, formula: formula, evals: -2} }
 
-func get(cell string, n, evals int) step { return step{cell: cell, want: Value{N: n}, evals: evals} }
-
-func bad(cell, err string, evals int) step {
-	return step{cell: cell, want: Value{Err: err}, evals: evals}
+func vtGet(cell string, n, evals int) vtStep {
+	return vtStep{cell: cell, want: Value{N: n}, evals: evals}
 }
 
-func play(t *testing.T, steps ...step) {
+func vtBad(cell, err string, evals int) vtStep {
+	return vtStep{cell: cell, want: Value{Err: err}, evals: evals}
+}
+
+func vtPlay(t *testing.T, steps ...vtStep) {
 	t.Helper()
 	s := NewSheet()
 	var trace []string
@@ -47,34 +49,34 @@ func play(t *testing.T, steps ...step) {
 
 // slow is the task restated: a cell's last evaluation is a list of what it read, dropped when
 // its formula changes, and whether it still holds is asked afresh every time.
-type slow struct {
-	formula map[string]node
-	last    map[string]*evaluation
+type vtSlow struct {
+	formula map[string]vtNode
+	last    map[string]*vtEvaluation
 	busy    map[string]bool
 	evals   int
 	fold    bool // names in any case are one name
 }
 
-type evaluation struct {
+type vtEvaluation struct {
 	value Value
 	names []string
 	saw   []Value
 }
 
 // node is a formula the test wrote, kept as a tree so that the test reads none itself.
-type node struct {
+type vtNode struct {
 	text string
 	eval func(func(string) Value) Value
 }
 
-func number(n int) node {
-	return node{fmt.Sprint(n), func(func(string) Value) Value { return Value{N: n} }}
+func vtNumber(n int) vtNode {
+	return vtNode{fmt.Sprint(n), func(func(string) Value) Value { return Value{N: n} }}
 }
 
-func name(s string) node { return node{s, func(get func(string) Value) Value { return get(s) }} }
+func vtName(s string) vtNode { return vtNode{s, func(get func(string) Value) Value { return get(s) }} }
 
-func minus(a node) node {
-	return node{"-" + a.text, func(get func(string) Value) Value {
+func vtMinus(a vtNode) vtNode {
+	return vtNode{"-" + a.text, func(get func(string) Value) Value {
 		v := a.eval(get)
 		if v.Err != "" {
 			return v
@@ -83,8 +85,8 @@ func minus(a node) node {
 	}}
 }
 
-func binary(op byte, a, b node) node {
-	return node{fmt.Sprintf("(%s %c %s)", a.text, op, b.text), func(get func(string) Value) Value {
+func vtBinary(op byte, a, b vtNode) vtNode {
+	return vtNode{fmt.Sprintf("(%s %c %s)", a.text, op, b.text), func(get func(string) Value) Value {
 		x := a.eval(get)
 		if x.Err != "" {
 			return x
@@ -116,8 +118,8 @@ func binary(op byte, a, b node) node {
 	}}
 }
 
-func either(c, x, y node) node {
-	return node{fmt.Sprintf("IF(%s, %s, %s)", c.text, x.text, y.text), func(get func(string) Value) Value {
+func vtEither(c, x, y vtNode) vtNode {
+	return vtNode{fmt.Sprintf("IF(%s, %s, %s)", c.text, x.text, y.text), func(get func(string) Value) Value {
 		switch v := c.eval(get); {
 		case v.Err != "":
 			return v
@@ -129,10 +131,10 @@ func either(c, x, y node) node {
 }
 
 // total is SUM over a range, from one corner to the other, row by row.
-func total(from, to string) node {
+func vtTotal(from, to string) vtNode {
 	text := fmt.Sprintf("SUM(%s:%s)", from, to)
 	from, to = strings.ToUpper(from), strings.ToUpper(to)
-	return node{text, func(get func(string) Value) Value {
+	return vtNode{text, func(get func(string) Value) Value {
 		sum := 0
 		for r := min(from[1], to[1]); r <= max(from[1], to[1]); r++ {
 			for c := min(from[0], to[0]); c <= max(from[0], to[0]); c++ {
@@ -147,14 +149,14 @@ func total(from, to string) node {
 	}}
 }
 
-func (s *slow) key(cell string) string {
+func (s *vtSlow) key(cell string) string {
 	if s.fold {
 		return strings.ToUpper(cell)
 	}
 	return cell
 }
 
-func (s *slow) get(cell string) Value {
+func (s *vtSlow) get(cell string) Value {
 	cell = s.key(cell)
 	f, ok := s.formula[cell]
 	if !ok {
@@ -175,7 +177,7 @@ func (s *slow) get(cell string) Value {
 		}
 	}
 	s.evals++
-	e := &evaluation{}
+	e := &vtEvaluation{}
 	e.value = f.eval(func(n string) Value {
 		v := s.get(n)
 		e.names, e.saw = append(e.names, n), append(e.saw, v)
@@ -186,20 +188,20 @@ func (s *slow) get(cell string) Value {
 }
 
 // syntax says what a random session may write.
-type syntax struct {
+type vtSyntax struct {
 	cycles, count, signs, sums, cases bool
 }
 
-var cells = []string{"A1", "A2", "B1", "B2", "C1", "C2", "D1"}
+var vtCells = []string{"A1", "A2", "B1", "B2", "C1", "C2", "D1"}
 
 // random plays a random session against slow. Without cycles, a cell names only later ones,
 // and has no sums, whose ranges reach back.
-func random(t *testing.T, seed int64, with syntax) {
+func vtRandom(t *testing.T, seed int64, with vtSyntax) {
 	t.Helper()
 	r := rand.New(rand.NewSource(seed))
 	for run := 0; run < 300; run++ {
 		s := NewSheet()
-		w := &slow{formula: map[string]node{}, last: map[string]*evaluation{}, busy: map[string]bool{}, fold: with.cases}
+		w := &vtSlow{formula: map[string]vtNode{}, last: map[string]*vtEvaluation{}, busy: map[string]bool{}, fold: with.cases}
 		var trace []string
 		spell := func(c string) string {
 			if with.cases && r.Intn(2) == 0 {
@@ -208,31 +210,31 @@ func random(t *testing.T, seed int64, with syntax) {
 			return c
 		}
 		for i := 0; i < 40; i++ {
-			at := r.Intn(len(cells))
-			cell := spell(cells[at])
-			var make func(depth int) node
-			make = func(depth int) node {
-				names := cells
+			at := r.Intn(len(vtCells))
+			cell := spell(vtCells[at])
+			var make func(depth int) vtNode
+			make = func(depth int) vtNode {
+				names := vtCells
 				if !with.cycles {
-					names = cells[at+1:]
+					names = vtCells[at+1:]
 				}
 				switch k := r.Intn(10); {
 				case depth == 0 && k < 5 && len(names) > 0, depth > 0 && k < 3 && len(names) > 0:
-					return name(spell(names[r.Intn(len(names))]))
+					return vtName(spell(names[r.Intn(len(names))]))
 				case depth == 0 || k < 4:
-					return number(r.Intn(3))
+					return vtNumber(r.Intn(3))
 				case k == 4 && with.signs:
-					return minus(make(depth - 1))
+					return vtMinus(make(depth - 1))
 				case k == 5 && with.sums:
-					return total(spell(cells[r.Intn(4)]), spell(cells[r.Intn(4)]))
+					return vtTotal(spell(vtCells[r.Intn(4)]), spell(vtCells[r.Intn(4)]))
 				case k < 8:
 					ops := "+-/"
 					if with.signs {
 						ops += "<>="
 					}
-					return binary(ops[r.Intn(len(ops))], make(depth-1), make(depth-1))
+					return vtBinary(ops[r.Intn(len(ops))], make(depth-1), make(depth-1))
 				}
-				return either(make(0), make(depth-1), make(depth-1))
+				return vtEither(make(0), make(depth-1), make(depth-1))
 			}
 			if r.Intn(2) == 0 {
 				if r.Intn(8) == 0 {
@@ -266,67 +268,67 @@ func random(t *testing.T, seed int64, with syntax) {
 
 // Stage 1: what a formula is worth, IF reading one side and the first error winning.
 func TestStage1(t *testing.T) {
-	play(t, set("a", "2 + 3 * (b - 1)"), set("b", "9/2"), get("a", 11, -1), set("c", "10 - 3 - 2"), get("c", 5, -1),
-		get("d", 0, -1), set("d", "1 +"), bad("d", Syntax, -1), set("e", "d + 1"), bad("e", Syntax, -1), set("d", ""), get("e", 1, -1),
-		set("f", "7 / 2 * 2"), get("f", 6, -1), set("g", "(1"), bad("g", Syntax, -1), set("g", "1 2"), bad("g", Syntax, -1))
-	play(t, set("x", "1/0"), set("y", "("), set("a", "x + y"), bad("a", Div, -1), set("a", "y + x"), bad("a", Syntax, -1),
-		set("a", "IF(x, y, y)"), bad("a", Div, -1), set("a", "0 * x"), bad("a", Div, -1), set("a", "IF(0, x, 7)"), get("a", 7, -1),
-		set("a", "IF(c, 7, x)"), bad("a", Div, -1), set("c", "IF(1, 2, y)"), get("a", 7, -1))
+	vtPlay(t, vtSet("a", "2 + 3 * (b - 1)"), vtSet("b", "9/2"), vtGet("a", 11, -1), vtSet("c", "10 - 3 - 2"), vtGet("c", 5, -1),
+		vtGet("d", 0, -1), vtSet("d", "1 +"), vtBad("d", Syntax, -1), vtSet("e", "d + 1"), vtBad("e", Syntax, -1), vtSet("d", ""), vtGet("e", 1, -1),
+		vtSet("f", "7 / 2 * 2"), vtGet("f", 6, -1), vtSet("g", "(1"), vtBad("g", Syntax, -1), vtSet("g", "1 2"), vtBad("g", Syntax, -1))
+	vtPlay(t, vtSet("x", "1/0"), vtSet("y", "("), vtSet("a", "x + y"), vtBad("a", Div, -1), vtSet("a", "y + x"), vtBad("a", Syntax, -1),
+		vtSet("a", "IF(x, y, y)"), vtBad("a", Div, -1), vtSet("a", "0 * x"), vtBad("a", Div, -1), vtSet("a", "IF(0, x, 7)"), vtGet("a", 7, -1),
+		vtSet("a", "IF(c, 7, x)"), vtBad("a", Div, -1), vtSet("c", "IF(1, 2, y)"), vtGet("a", 7, -1))
 }
 
 // Stage 2: cycles.
 func TestStage2(t *testing.T) {
-	play(t, set("a", "a"), bad("a", Cycle, -1), set("b", "c + 1"), set("c", "d"), set("d", "b"), set("e", "2 * c"),
-		bad("e", Cycle, -1), bad("b", Cycle, -1), bad("d", Cycle, -1), set("d", "4"), get("e", 8, -1), get("b", 5, -1),
-		set("f", "IF(1, 3, f)"), get("f", 3, -1), set("g", "IF(h, g, 5)"), get("g", 5, -1), set("h", "1"), bad("g", Cycle, -1),
-		set("h", "0"), get("g", 5, -1), set("i", "IF(i, 1, 2)"), bad("i", Cycle, -1))
-	random(t, 2, syntax{cycles: true})
+	vtPlay(t, vtSet("a", "a"), vtBad("a", Cycle, -1), vtSet("b", "c + 1"), vtSet("c", "d"), vtSet("d", "b"), vtSet("e", "2 * c"),
+		vtBad("e", Cycle, -1), vtBad("b", Cycle, -1), vtBad("d", Cycle, -1), vtSet("d", "4"), vtGet("e", 8, -1), vtGet("b", 5, -1),
+		vtSet("f", "IF(1, 3, f)"), vtGet("f", 3, -1), vtSet("g", "IF(h, g, 5)"), vtGet("g", 5, -1), vtSet("h", "1"), vtBad("g", Cycle, -1),
+		vtSet("h", "0"), vtGet("g", 5, -1), vtSet("i", "IF(i, 1, 2)"), vtBad("i", Cycle, -1))
+	vtRandom(t, 2, vtSyntax{cycles: true})
 }
 
 // Stage 3: no evaluation that is not needed, counted.
 func TestStage3(t *testing.T) {
-	play(t, set("a", "b + b"), set("b", "c * 2"), set("c", "3"), get("a", 12, 3), get("a", 12, 0), get("b", 6, 0),
-		set("c", "3"), get("a", 12, 0), set("c", "4"), get("b", 8, 2), get("a", 16, 1), set("z", "1"), get("a", 16, 0), get("nothing", 0, 0))
-	play(t, set("a", "b + 1"), set("b", "c / 10"), set("c", "31"), get("a", 4, 3), set("c", "39"), get("a", 4, 2), get("a", 4, 0),
-		set("c", "3 * 13"), get("a", 4, 1), set("c", "40"), get("a", 5, 3))
-	play(t, set("ab", "1"), set("x", "ab + 1"), get("x", 2, 2), set("a", "5"), get("x", 2, 0), set("b", "5"), get("x", 2, 0))
-	play(t, set("a", "IF(c, x, y)"), set("c", "1"), set("x", "10"), set("y", "20"), get("a", 10, 3), set("y", "21"), get("a", 10, 0),
-		set("c", "0"), set("x", "11"), get("a", 21, 3), set("x", "12"), get("a", 21, 0), set("c", "2"), get("a", 12, 3))
-	play(t, set("a", "p / q + r"), set("p", "1"), set("q", "1"), set("r", "5"), get("a", 6, 4), set("q", "0"), set("r", "6"), bad("a", Div, 2), get("r", 6, 1),
-		set("r", "7"), bad("a", Div, 0), set("q", "1"), get("a", 8, 3))
-	play(t, set("a", "b"), set("b", "1"), get("a", 1, 2), set("b", "2"), set("b", "1"), get("a", 1, 1), set("b", "2"), get("b", 2, 1),
-		set("b", "1"), get("b", 1, 1), get("a", 1, 0), set("b", ""), get("a", 0, 1), get("b", 0, 0))
-	random(t, 3, syntax{count: true})
+	vtPlay(t, vtSet("a", "b + b"), vtSet("b", "c * 2"), vtSet("c", "3"), vtGet("a", 12, 3), vtGet("a", 12, 0), vtGet("b", 6, 0),
+		vtSet("c", "3"), vtGet("a", 12, 0), vtSet("c", "4"), vtGet("b", 8, 2), vtGet("a", 16, 1), vtSet("z", "1"), vtGet("a", 16, 0), vtGet("nothing", 0, 0))
+	vtPlay(t, vtSet("a", "b + 1"), vtSet("b", "c / 10"), vtSet("c", "31"), vtGet("a", 4, 3), vtSet("c", "39"), vtGet("a", 4, 2), vtGet("a", 4, 0),
+		vtSet("c", "3 * 13"), vtGet("a", 4, 1), vtSet("c", "40"), vtGet("a", 5, 3))
+	vtPlay(t, vtSet("ab", "1"), vtSet("x", "ab + 1"), vtGet("x", 2, 2), vtSet("a", "5"), vtGet("x", 2, 0), vtSet("b", "5"), vtGet("x", 2, 0))
+	vtPlay(t, vtSet("a", "IF(c, x, y)"), vtSet("c", "1"), vtSet("x", "10"), vtSet("y", "20"), vtGet("a", 10, 3), vtSet("y", "21"), vtGet("a", 10, 0),
+		vtSet("c", "0"), vtSet("x", "11"), vtGet("a", 21, 3), vtSet("x", "12"), vtGet("a", 21, 0), vtSet("c", "2"), vtGet("a", 12, 3))
+	vtPlay(t, vtSet("a", "p / q + r"), vtSet("p", "1"), vtSet("q", "1"), vtSet("r", "5"), vtGet("a", 6, 4), vtSet("q", "0"), vtSet("r", "6"), vtBad("a", Div, 2), vtGet("r", 6, 1),
+		vtSet("r", "7"), vtBad("a", Div, 0), vtSet("q", "1"), vtGet("a", 8, 3))
+	vtPlay(t, vtSet("a", "b"), vtSet("b", "1"), vtGet("a", 1, 2), vtSet("b", "2"), vtSet("b", "1"), vtGet("a", 1, 1), vtSet("b", "2"), vtGet("b", 2, 1),
+		vtSet("b", "1"), vtGet("b", 1, 1), vtGet("a", 1, 0), vtSet("b", ""), vtGet("a", 0, 1), vtGet("b", 0, 0))
+	vtRandom(t, 3, vtSyntax{count: true})
 }
 
 // Stage 4: minus signs and comparisons.
 func TestStage4(t *testing.T) {
-	play(t, set("a", "2 * -3"), get("a", -6, -1), set("a", "1 - -1"), get("a", 2, -1), set("a", "--4"), get("a", 4, -1),
-		set("a", "-(2 + 3) * 2"), get("a", -10, -1), set("a", "1 < 2"), get("a", 1, -1), set("a", "2 < 1 + 2"), get("a", 1, -1),
-		set("a", "3 > 2 > 1"), get("a", 0, -1), set("a", "1 < 2 = 1"), get("a", 1, -1), set("a", "-7 / 2"), get("a", -3, -1),
-		set("a", "b = 0"), get("a", 1, -1), set("a", "1 <"), bad("a", Syntax, -1), set("a", "IF(b > -1, -b, 5)"), get("a", 0, -1),
-		set("a", "-x"), set("x", "1/0"), bad("a", Div, -1), set("a", "x < y"), set("y", "y"), bad("a", Div, -1))
-	random(t, 4, syntax{cycles: true, signs: true})
-	random(t, 41, syntax{count: true, signs: true})
+	vtPlay(t, vtSet("a", "2 * -3"), vtGet("a", -6, -1), vtSet("a", "1 - -1"), vtGet("a", 2, -1), vtSet("a", "--4"), vtGet("a", 4, -1),
+		vtSet("a", "-(2 + 3) * 2"), vtGet("a", -10, -1), vtSet("a", "1 < 2"), vtGet("a", 1, -1), vtSet("a", "2 < 1 + 2"), vtGet("a", 1, -1),
+		vtSet("a", "3 > 2 > 1"), vtGet("a", 0, -1), vtSet("a", "1 < 2 = 1"), vtGet("a", 1, -1), vtSet("a", "-7 / 2"), vtGet("a", -3, -1),
+		vtSet("a", "b = 0"), vtGet("a", 1, -1), vtSet("a", "1 <"), vtBad("a", Syntax, -1), vtSet("a", "IF(b > -1, -b, 5)"), vtGet("a", 0, -1),
+		vtSet("a", "-x"), vtSet("x", "1/0"), vtBad("a", Div, -1), vtSet("a", "x < y"), vtSet("y", "y"), vtBad("a", Div, -1))
+	vtRandom(t, 4, vtSyntax{cycles: true, signs: true})
+	vtRandom(t, 41, vtSyntax{count: true, signs: true})
 }
 
 // Stage 5: SUM, of formulas and of ranges.
 func TestStage5(t *testing.T) {
-	play(t, set("A1", "1"), set("B1", "2"), set("A2", "4"), set("B2", "8"), set("C9", "SUM(A1:B2)"), get("C9", 15, 5),
-		set("C9", "SUM(B2:A1, 100, A1 * 2)"), get("C9", 117, 1), set("C9", "SUM(A2:B1)"), get("C9", 15, 1), get("C9", 15, 0),
-		set("A2", "5"), get("C9", 16, 2), set("A2", "1/0"), set("B1", "("), bad("C9", Syntax, 2), set("C9", "SUM(A2:B2)"), bad("C9", Div, 2),
-		set("C9", "SUM(A1:A1)"), get("C9", 1, 1), set("C9", "SUM()"), bad("C9", Syntax, 1), set("C9", "SUM(A0:A1)"), bad("C9", Syntax, 1),
-		set("C9", "SUM(AA1:A2)"), bad("C9", Syntax, 1), set("C9", "SUM(A01:A2)"), bad("C9", Syntax, 1), set("C9", "SUM(C1:C9)"), bad("C9", Cycle, -1))
-	play(t, set("A1", "SUM(A2:A3)"), set("A2", "1"), set("A3", "2"), get("A1", 3, 3), set("A3", "1 + 1"), get("A1", 3, 1),
-		set("A2", "0"), set("A3", "3"), get("A1", 3, 3), set("X", "SUM(1, A1, 1/0, A2)"), bad("X", Div, 1), set("A2", "A1"), bad("X", Cycle, -1))
-	random(t, 5, syntax{cycles: true, signs: true, sums: true})
+	vtPlay(t, vtSet("A1", "1"), vtSet("B1", "2"), vtSet("A2", "4"), vtSet("B2", "8"), vtSet("C9", "SUM(A1:B2)"), vtGet("C9", 15, 5),
+		vtSet("C9", "SUM(B2:A1, 100, A1 * 2)"), vtGet("C9", 117, 1), vtSet("C9", "SUM(A2:B1)"), vtGet("C9", 15, 1), vtGet("C9", 15, 0),
+		vtSet("A2", "5"), vtGet("C9", 16, 2), vtSet("A2", "1/0"), vtSet("B1", "("), vtBad("C9", Syntax, 2), vtSet("C9", "SUM(A2:B2)"), vtBad("C9", Div, 2),
+		vtSet("C9", "SUM(A1:A1)"), vtGet("C9", 1, 1), vtSet("C9", "SUM()"), vtBad("C9", Syntax, 1), vtSet("C9", "SUM(A0:A1)"), vtBad("C9", Syntax, 1),
+		vtSet("C9", "SUM(AA1:A2)"), vtBad("C9", Syntax, 1), vtSet("C9", "SUM(A01:A2)"), vtBad("C9", Syntax, 1), vtSet("C9", "SUM(C1:C9)"), vtBad("C9", Cycle, -1))
+	vtPlay(t, vtSet("A1", "SUM(A2:A3)"), vtSet("A2", "1"), vtSet("A3", "2"), vtGet("A1", 3, 3), vtSet("A3", "1 + 1"), vtGet("A1", 3, 1),
+		vtSet("A2", "0"), vtSet("A3", "3"), vtGet("A1", 3, 3), vtSet("X", "SUM(1, A1, 1/0, A2)"), vtBad("X", Div, 1), vtSet("A2", "A1"), vtBad("X", Cycle, -1))
+	vtRandom(t, 5, vtSyntax{cycles: true, signs: true, sums: true})
 }
 
 // Stage 6: a name in any case is one name.
 func TestStage6(t *testing.T) {
-	play(t, set("a1", "2"), get("A1", 2, 1), set("A1", "3"), get("a1", 3, 1), set("b", "SUM(a1:A2) + a1"), get("B", 6, 1),
-		set("b", "if(A1, sum(a1:a1), 0)"), get("b", 3, 1), set("Total", "total + 1"), bad("TOTAL", Cycle, -1), set("x", "A1 + a1"), get("x", 6, 1),
-		set("A1", "4"), get("X", 8, 2), set("a1", "4"), get("x", 8, 0))
-	random(t, 6, syntax{cycles: true, signs: true, sums: true, cases: true})
-	random(t, 61, syntax{count: true, signs: true, cases: true})
+	vtPlay(t, vtSet("a1", "2"), vtGet("A1", 2, 1), vtSet("A1", "3"), vtGet("a1", 3, 1), vtSet("b", "SUM(a1:A2) + a1"), vtGet("B", 6, 1),
+		vtSet("b", "if(A1, sum(a1:a1), 0)"), vtGet("b", 3, 1), vtSet("Total", "total + 1"), vtBad("TOTAL", Cycle, -1), vtSet("x", "A1 + a1"), vtGet("x", 6, 1),
+		vtSet("A1", "4"), vtGet("X", 8, 2), vtSet("a1", "4"), vtGet("x", 8, 0))
+	vtRandom(t, 6, vtSyntax{cycles: true, signs: true, sums: true, cases: true})
+	vtRandom(t, 61, vtSyntax{count: true, signs: true, cases: true})
 }

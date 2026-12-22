@@ -62,7 +62,7 @@ func (s *Sheet) forget(name string) {
 // Get is a cell's value.
 func (s *Sheet) Get(name string) Value {
 	c := s.cells[name]
-	if c == nil {
+	if c == nil || c.formula == "" {
 		return Value{}
 	}
 	if !c.known {

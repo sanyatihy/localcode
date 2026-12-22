@@ -10,22 +10,22 @@ import (
 
 // world is the comment restated the slow way: every open transaction holds a whole copy of
 // the store, and a commit is checked against the log of every change ever made.
-type world struct {
-	now     map[string]mval
-	log     []change
-	open    map[*mtx]bool
+type vtWorld struct {
+	now     map[string]vtMval
+	log     []vtChange
+	open    map[*vtMtx]bool
 	version int
 }
 
-type mval struct {
+type vtMval struct {
 	value string
 	id    int // the write that made it, so two versions of one value stay two
 }
 
-type change struct{ key string }
+type vtChange struct{ key string }
 
-type mtx struct {
-	snap   map[string]mval
+type vtMtx struct {
+	snap   map[string]vtMval
 	since  int
 	writes map[string]*string
 	reads  map[string]bool
@@ -34,7 +34,7 @@ type mtx struct {
 	last   int
 }
 
-func copyOf[V any](m map[string]V) map[string]V {
+func vtCopyOf[V any](m map[string]V) map[string]V {
 	out := map[string]V{}
 	for k, v := range m {
 		out[k] = v
@@ -42,13 +42,13 @@ func copyOf[V any](m map[string]V) map[string]V {
 	return out
 }
 
-func (w *world) begin() *mtx {
-	t := &mtx{snap: copyOf(w.now), since: len(w.log), writes: map[string]*string{}, reads: map[string]bool{}, saves: map[int]map[string]*string{}}
+func (w *vtWorld) begin() *vtMtx {
+	t := &vtMtx{snap: vtCopyOf(w.now), since: len(w.log), writes: map[string]*string{}, reads: map[string]bool{}, saves: map[int]map[string]*string{}}
 	w.open[t] = true
 	return t
 }
 
-func (w *world) versions() int {
+func (w *vtWorld) versions() int {
 	ids := map[int]bool{}
 	for _, v := range w.now {
 		ids[v.id] = true
@@ -61,7 +61,7 @@ func (w *world) versions() int {
 	return len(ids)
 }
 
-func (t *mtx) view() map[string]string {
+func (t *vtMtx) view() map[string]string {
 	out := map[string]string{}
 	for k, v := range t.snap {
 		out[k] = v.value
@@ -76,7 +76,7 @@ func (t *mtx) view() map[string]string {
 	return out
 }
 
-func (w *world) commit(t *mtx) error {
+func (w *vtWorld) commit(t *vtMtx) error {
 	delete(w.open, t)
 	if len(t.writes) == 0 {
 		return nil
@@ -95,12 +95,12 @@ func (w *world) commit(t *mtx) error {
 		if _, there := w.now[k]; v == nil && !there {
 			continue
 		}
-		w.log = append(w.log, change{k})
+		w.log = append(w.log, vtChange{k})
 		if v == nil {
 			delete(w.now, k)
 		} else {
 			w.version++
-			w.now[k] = mval{*v, w.version}
+			w.now[k] = vtMval{*v, w.version}
 		}
 	}
 	return nil
@@ -108,18 +108,18 @@ func (w *world) commit(t *mtx) error {
 
 // features picks which operations a random run uses, so that an answer earns credit for the
 // parts it has right.
-type features struct{ deletes, scans, saves, reads, versions, late bool }
+type vtFeatures struct{ deletes, scans, saves, reads, versions, late bool }
 
-func drive(t *testing.T, seed int64, f features) {
+func vtDrive(t *testing.T, seed int64, f vtFeatures) {
 	t.Helper()
 	r := rand.New(rand.NewSource(seed))
 	keys := []string{"a", "ab", "abc", "b", "ba", "c"}
 	prefixes := []string{"", "a", "ab", "b", "z"}
 	for run := 0; run < 250; run++ {
-		s, w := NewStore(), &world{now: map[string]mval{}, open: map[*mtx]bool{}}
+		s, w := NewStore(), &vtWorld{now: map[string]vtMval{}, open: map[*vtMtx]bool{}}
 		type pair struct {
 			real  *Tx
-			model *mtx
+			model *vtMtx
 		}
 		var live, dead []pair
 		var trace []string
@@ -179,7 +179,7 @@ func drive(t *testing.T, seed int64, f features) {
 			case op == 7 && f.saves:
 				say("Savepoint()")
 				p.model.last++
-				p.model.saves[p.model.last] = copyOf(p.model.writes)
+				p.model.saves[p.model.last] = vtCopyOf(p.model.writes)
 				if n, err := p.real.Savepoint(); err != nil || n != p.model.last {
 					fail("Savepoint = %d, %v; want %d", n, err, p.model.last)
 				}
@@ -189,7 +189,7 @@ func drive(t *testing.T, seed int64, f features) {
 				var want error = ErrSavepoint
 				if saved, ok := p.model.saves[n]; ok {
 					want = nil
-					p.model.writes = copyOf(saved)
+					p.model.writes = vtCopyOf(saved)
 					for id := range p.model.saves {
 						if id > n {
 							delete(p.model.saves, id)
@@ -237,20 +237,20 @@ func drive(t *testing.T, seed int64, f features) {
 func TestStore(t *testing.T) {
 	for i, c := range []struct {
 		name string
-		f    features
+		f    vtFeatures
 	}{
-		{"writes that conflict", features{}},
-		{"reads", features{reads: true}},
-		{"deletes", features{reads: true, deletes: true}},
-		{"scans", features{reads: true, scans: true}},
-		{"scans and deletes", features{reads: true, scans: true, deletes: true}},
-		{"savepoints", features{reads: true, saves: true}},
-		{"savepoints with scans and deletes", features{reads: true, saves: true, scans: true, deletes: true}},
-		{"versions", features{versions: true}},
-		{"versions and deletes", features{reads: true, versions: true, deletes: true}},
-		{"use after the end", features{reads: true, late: true}},
-		{"everything", features{true, true, true, true, true, true}},
+		{"writes that conflict", vtFeatures{}},
+		{"reads", vtFeatures{reads: true}},
+		{"deletes", vtFeatures{reads: true, deletes: true}},
+		{"scans", vtFeatures{reads: true, scans: true}},
+		{"scans and deletes", vtFeatures{reads: true, scans: true, deletes: true}},
+		{"savepoints", vtFeatures{reads: true, saves: true}},
+		{"savepoints with scans and deletes", vtFeatures{reads: true, saves: true, scans: true, deletes: true}},
+		{"versions", vtFeatures{versions: true}},
+		{"versions and deletes", vtFeatures{reads: true, versions: true, deletes: true}},
+		{"use after the end", vtFeatures{reads: true, late: true}},
+		{"everything", vtFeatures{true, true, true, true, true, true}},
 	} {
-		t.Run(c.name, func(t *testing.T) { drive(t, int64(i+1), c.f) })
+		t.Run(c.name, func(t *testing.T) { vtDrive(t, int64(i+1), c.f) })
 	}
 }

@@ -63,7 +63,7 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
       alternating runs, by hidden cases, time and tokens
 - [x] A Pi or Claude Code session's reply may take a quarter of the served context, so long
       thinking does not end the session
-- [ ] The graded tasks' hidden tests share no name with an answer, the sheet's first stage turns
+- [x] The graded tasks' hidden tests share no name with an answer, the sheet's first stage turns
       on reading order alone, and a stage may reply at the length the harnesses may
 - [ ] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
       three harnesses, with what each comparison decides

@@ -56,6 +56,9 @@ answer: weights, KV precision, thinking, sampling.
   They grade a setting and never a model.
 - **A hidden test checks only what the task's own text says.** Each subtest is one rule, and
   `cases` counts them, so an answer that crashes is charged for the ones it never reached.
+- **A hidden test shares the answer's package**, so every name it declares, other than its
+  `Test` functions, starts with `vt`: an answer that declared one of them would not compile,
+  and would be scored for the test's choice of name.
 - **A long task may come in stages** (`patch.stages`): asked one after another in one
   conversation, each graded by its own `-run` pattern of the hidden tests, the stages before it
   included, and the first that fails ends the task. Its credit is the stages it passed, so a
