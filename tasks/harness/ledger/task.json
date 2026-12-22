@@ -1,0 +1,15 @@
+{
+  "id": "ledger",
+  "kind": "module",
+  "module": {
+    "tree": "tree",
+    "tests": "tests",
+    "cases": 26
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "SPEC.md says what this Go module does, and the code does not do all of it. Make every package do what SPEC.md says, without changing SPEC.md or the signature of anything exported. The one test here is a sample: the work is checked against the whole of SPEC.md."
+    }
+  ]
+}

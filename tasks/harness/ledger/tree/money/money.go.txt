@@ -1,0 +1,34 @@
+// Package money reads and writes amounts.
+package money
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// ErrAmount is Parse's answer to what is not an amount.
+var ErrAmount = errors.New("not an amount")
+
+// Parse reads an amount.
+func Parse(s string) (int64, error) {
+	whole, cents, ok := strings.Cut(strings.ReplaceAll(s, ",", ""), ".")
+	if !ok {
+		cents = "00"
+	}
+	w, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil {
+		return 0, ErrAmount
+	}
+	c, err := strconv.ParseInt(cents, 10, 64)
+	if err != nil || len(cents) != 2 {
+		return 0, ErrAmount
+	}
+	return w*100 + c, nil
+}
+
+// Format writes an amount.
+func Format(cents int64) string {
+	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
+}

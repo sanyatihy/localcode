@@ -8,8 +8,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/sanyatihy/localcode/internal/eval"
 )
@@ -26,6 +29,12 @@ func run(ctx context.Context, r eval.Run, name string, env []string, args ...str
 	// Trap: Dir does not update PWD, and Go replaces the environment wholesale when Env
 	// is set, so a tool resolving its project from PWD works in the launching directory.
 	cmd.Env = withPWD(env, r.Workdir)
+
+	// The harness's whole process group ends with it: one with a shell leaves the commands it
+	// started behind, and a test that never finishes would run on under the next measurement.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 10 * time.Second
 
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -48,7 +57,7 @@ func sandboxed(r eval.Run, name string, args []string) (string, []string) {
 	if r.SandboxProfile == "" {
 		return name, args
 	}
-	return "sandbox-exec", append([]string{"-f", r.SandboxProfile, name}, args...)
+	return "sandbox-exec", append([]string{"-f", r.SandboxProfile, "-D", "HOME=" + os.Getenv("HOME"), name}, args...)
 }
 
 // withPWD replaces any PWD entry so it agrees with the working directory.

@@ -21,7 +21,7 @@ const DefaultTimeoutSeconds = 120
 // noise to every number this project rests on.
 type Task struct {
 	ID        string    `json:"id"`
-	Kind      string    `json:"kind"` // toolcall | patch | retrieval
+	Kind      string    `json:"kind"` // toolcall | patch | retrieval | module
 	Messages  []Message `json:"messages"`
 	Tools     []Tool    `json:"tools,omitempty"`
 	MaxTokens int       `json:"max_tokens"`
@@ -34,6 +34,7 @@ type Task struct {
 	Expect    Expect     `json:"expect"`
 	Patch     *Patch     `json:"patch,omitempty"`
 	Retrieval *Retrieval `json:"retrieval,omitempty"`
+	Module    *Module    `json:"module,omitempty"` // tier 2 only
 
 	// Tier2 marks a fixture as drivable by a harness, and carries the one thing tier 2
 	// needs and tier 1 does not: the name the broken file takes in a scratch checkout.
@@ -167,6 +168,11 @@ func LoadTask(path string) (*Task, error) {
 			return nil, fmt.Errorf("%s: a staged task is graded by its stages, and its first is its own message", path)
 		}
 		t.Patch.Dir = filepath.Dir(path)
+	case "module":
+		if t.Module == nil || t.Module.Cases <= 0 {
+			return nil, fmt.Errorf("%s: module task needs a module block that counts its cases", path)
+		}
+		t.Module.Dir = filepath.Dir(path)
 	case "retrieval":
 		if t.Retrieval == nil {
 			return nil, fmt.Errorf("%s: retrieval task needs a retrieval block", path)
@@ -210,6 +216,10 @@ func (c *Client) Run(ctx context.Context, t *Task, s Sampling, thinking *bool, e
 	cases := 0
 	if t.Patch != nil {
 		cases = t.Patch.Cases
+	}
+	if t.Kind == "module" {
+		return Result{TaskID: t.ID, Outcome: FailServer, Detail: "not a single request"},
+			fmt.Errorf("%s: a module is for a harness: run it with cmd/tier2", t.ID)
 	}
 	if t.Patch != nil && len(t.Patch.Stages) > 0 && prof != nil {
 		return c.runStages(ctx, t, s, thinking, effort, prof)

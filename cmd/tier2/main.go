@@ -60,24 +60,24 @@ func main() {
 // file are checked for readability by the adapters at drive time rather than here, so the
 // error names the harness that needed them.
 type config struct {
-	drivers     []string
-	fixture     string // one fixture directory
-	fixtures    string // directory of them, scanned for what tier 2 can drive
-	desk        eval.DeskProfile
-	machine     string // the machine file's own name, written onto every row
-	endpoint    string
-	piExtension string
-	ocConfig    string
-	ccEnv       string
-	hermesCfg   string
-	model       string
-	results     string
-	label       string
-	repeats     int
-	sandbox     string // sandbox profile applied to the harness; empty runs it online
-	forced      bool
-	budget      time.Duration
-	keep        bool
+	drivers   []string
+	fixture   string // one fixture directory
+	fixtures  string // directory of them, scanned for what tier 2 can drive
+	desk      eval.DeskProfile
+	machine   string // the machine file's own name, written onto every row
+	endpoint  string
+	ocConfig  string
+	hermesCfg string
+	root      string // the checkout a launched harness is configured from
+	served    eval.ServerProps
+	model     string
+	results   string
+	label     string
+	repeats   int
+	sandbox   string // sandbox profile applied to the harness; empty runs it online
+	forced    bool
+	budget    time.Duration
+	keep      bool
 }
 
 func run(args []string, stdout, stderr *os.File) error {
@@ -85,18 +85,16 @@ func run(args []string, stdout, stderr *os.File) error {
 	version := fs.Bool("version", false, "print which build this is, and exit")
 	fs.SetOutput(stderr)
 	var (
-		drivers  = fs.String("drivers", "pi,opencode", "comma-separated: pi, opencode, hermes, claude-code")
+		drivers  = fs.String("drivers", "claude-code,pi,codex", "comma-separated: claude-code, pi, codex (as `localcode` opens them, so -offline only), opencode, hermes")
 		fixture  = fs.String("fixture", "", "one fixture directory")
 		fixtures = fs.String("fixtures", "", "directory of fixtures; every one tier 2 can drive is run")
 		profile  = fs.String("profile", "attended", "desk profile the run is scored under, as named in -machine")
 		endpoint = fs.String("endpoint", "http://127.0.0.1:8081", "endpoint the harnesses are pointed at, asked what it serves")
 		machine  = fs.String("machine", "config/machine.json", "machine properties: the headroom a sweep needs")
 		force    = fs.Bool("force", false, "start even when the preflight refuses, and mark every row forced")
-		piExt    = fs.String("pi-extension", "harness/pi/local-provider.js", "pi provider extension")
 		ocCfg    = fs.String("opencode-config", "harness/opencode/opencode.json", "opencode provider config")
-		ccEnv    = fs.String("claude-code-env", "harness/claude-code/claude-code.env", "claude code environment file")
 		hermes   = fs.String("hermes-config", "harness/hermes/config.yaml.reference", "hermes config, seeded into each run's own home")
-		model    = fs.String("model", "bartowski/Qwen3.8-27B-GGUF:Q4_K_M", "served model id")
+		model    = fs.String("model", "bartowski/Qwen3.8-27B-GGUF:Q4_K_M", "served model id, for opencode; the others ask the server")
 		results  = fs.String("results", "", "append a JSONL row here; empty writes none")
 		label    = fs.String("label", "unlabelled", "serving config label recorded with each row")
 		repeats  = fs.Int("n", 1, "passes over the whole set; a pass is every harness over every fixture")
@@ -128,18 +126,13 @@ func run(args []string, stdout, stderr *os.File) error {
 		forced:  *force,
 		drivers: splitNonEmpty(*drivers), fixture: *fixture, fixtures: *fixtures,
 		desk: desk, machine: machineCfg.Name, endpoint: *endpoint,
-		piExtension: *piExt, ocConfig: *ocCfg, ccEnv: *ccEnv, hermesCfg: *hermes, model: *model,
+		ocConfig: *ocCfg, hermesCfg: *hermes, root: ".", model: *model,
 		results: *results, label: *label, repeats: *repeats, budget: *budget, keep: *keep,
 	}
 	if *offline {
 		cfg.sandbox = *sandbox
 	}
 	if err := (&cfg).validate(); err != nil {
-		return err
-	}
-
-	ds, err := buildDrivers(cfg)
-	if err != nil {
 		return err
 	}
 
@@ -169,6 +162,11 @@ func run(args []string, stdout, stderr *os.File) error {
 			"as unavailable and a harness's context floor is checked against the profile alone\n",
 			cfg.endpoint, err)
 		props = eval.ServerProps{}
+	}
+	cfg.served = props
+	ds, err := buildDrivers(cfg)
+	if err != nil {
+		return err
 	}
 	// Serving above the profile's ceiling makes every row of this run false: the label
 	// would say a machine somebody could use, and 0014 measured that context as one they
@@ -336,7 +334,7 @@ func (c *config) validate() error {
 	if len(c.drivers) == 0 {
 		return errors.New("-drivers named none")
 	}
-	for _, p := range []*string{&c.fixture, &c.fixtures, &c.piExtension, &c.ocConfig, &c.ccEnv, &c.hermesCfg, &c.sandbox} {
+	for _, p := range []*string{&c.fixture, &c.fixtures, &c.ocConfig, &c.hermesCfg, &c.root, &c.sandbox} {
 		if *p == "" {
 			continue
 		}
@@ -354,18 +352,23 @@ func buildDrivers(c config) ([]eval.Driver, error) {
 	var ds []eval.Driver
 	for _, name := range c.drivers {
 		switch name {
-		case "pi":
-			ds = append(ds, harness.NewPi(c.piExtension, "local", c.model))
 		case "opencode":
 			ds = append(ds, harness.NewOpenCode(c.ocConfig, "local/"+c.model))
-		case "claude-code":
-			ds = append(ds, harness.NewClaudeCode(c.ccEnv))
 		case "hermes":
 			// Each run gets a home of its own, seeded from this file: Hermes learns
 			// across runs otherwise — see internal/harness/hermes.go.
 			ds = append(ds, harness.NewHermes(c.hermesCfg))
 		default:
-			return nil, fmt.Errorf("unknown driver %q", name)
+			d, ok := harness.NewLaunched(name, harness.Session{Root: c.root, Served: harness.Served{
+				Endpoint: c.endpoint, Model: filepath.Base(c.served.ModelPath), Context: c.served.NCtx}})
+			if !ok {
+				return nil, fmt.Errorf("unknown driver %q", name)
+			}
+			// Said here and not only by the driver, whose refusal would be a row per run.
+			if c.sandbox == "" {
+				return nil, fmt.Errorf("%s runs with its permission prompts off, so only with -offline", name)
+			}
+			ds = append(ds, d)
 		}
 	}
 	return ds, nil

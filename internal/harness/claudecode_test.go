@@ -52,15 +52,15 @@ func TestParseEnvFileRefusesALineItCannotRead(t *testing.T) {
 // The parent's own agent variables must not reach the child: a stray ANTHROPIC_API_KEY
 // outranks the file's credential, and a session running inside Claude Code exports
 // CLAUDE_CODE_* variables that change the tool set.
-func TestEnvFromFileDropsInheritedAgentVariables(t *testing.T) {
+func TestTheEnvironmentDropsInheritedAgentVariables(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "inherited")
 	t.Setenv("CLAUDE_CODE_ENABLE_TASKS", "1")
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv("PATH_LIKE_UNRELATED", "keep-me")
 
-	env, err := EnvFromFile(writeEnv(t, "ANTHROPIC_BASE_URL=\"http://127.0.0.1:8081\"\n"))
+	env, err := envFromFile(writeEnv(t, "ANTHROPIC_BASE_URL=\"http://127.0.0.1:8081\"\n"), os.Environ())
 	if err != nil {
-		t.Fatalf("EnvFromFile: %v", err)
+		t.Fatalf("envFromFile: %v", err)
 	}
 	joined := strings.Join(env, "\n")
 	for _, gone := range []string{"ANTHROPIC_API_KEY=", "CLAUDE_CODE_ENABLE_TASKS=", "CLAUDECODE="} {

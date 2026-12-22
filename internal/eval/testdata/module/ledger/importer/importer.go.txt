@@ -1,0 +1,129 @@
+// Package importer reads transactions from text.
+package importer
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"ledger/money"
+	"ledger/store"
+)
+
+// ErrSyntax is a line that is not one of the forms a file has.
+var ErrSyntax = errors.New("not a line of a file")
+
+// LineError is what is wrong with a file and where.
+type LineError struct {
+	Line int
+	Err  error
+}
+
+func (e *LineError) Error() string { return fmt.Sprintf("line %d: %v", e.Line, e.Err) }
+
+// Unwrap lets errors.Is see what is wrong.
+func (e *LineError) Unwrap() error { return e.Err }
+
+type pending struct {
+	line int
+	tx   store.Transaction
+	rest int // index of the posting that takes what is left, or -1
+}
+
+func (p *pending) complete() store.Transaction {
+	if p.rest < 0 {
+		return p.tx
+	}
+	left := map[string]int64{}
+	for i, q := range p.tx.Postings {
+		if i != p.rest {
+			left[q.Currency] -= q.Amount
+		}
+	}
+	var fill []store.Posting
+	for _, c := range slices.Sorted(maps.Keys(left)) {
+		if left[c] != 0 {
+			fill = append(fill, store.Posting{Account: p.tx.Postings[p.rest].Account, Amount: left[c], Currency: c})
+		}
+	}
+	p.tx.Postings = slices.Replace(p.tx.Postings, p.rest, p.rest+1, fill...)
+	return p.tx
+}
+
+func posting(open *pending, words []string) error {
+	switch {
+	case open == nil:
+		return ErrSyntax
+	case len(words) == 1 && open.rest < 0:
+		open.rest = len(open.tx.Postings)
+		open.tx.Postings = append(open.tx.Postings, store.Posting{Account: words[0]})
+	case len(words) == 3:
+		amount, err := money.Parse(words[1])
+		if err != nil {
+			return err
+		}
+		open.tx.Postings = append(open.tx.Postings, store.Posting{Account: words[0], Amount: amount, Currency: words[2]})
+	default:
+		return ErrSyntax
+	}
+	return nil
+}
+
+// Import posts everything in a file, or nothing.
+func Import(s *store.Store, text string) error {
+	next := s.Clone()
+	var open *pending
+	flush := func() error {
+		if open == nil {
+			return nil
+		}
+		p := open
+		open = nil
+		if err := next.Post(p.complete()); err != nil {
+			return &LineError{p.line, err}
+		}
+		return nil
+	}
+	for i, line := range strings.Split(text, "\n") {
+		n := i + 1
+		words := strings.Fields(line)
+		if len(words) == 0 || strings.HasPrefix(words[0], "#") {
+			continue
+		}
+		if line[0] == ' ' {
+			if err := posting(open, words); err != nil {
+				return &LineError{n, err}
+			}
+			continue
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+		switch {
+		case words[0] == "void" && len(words) == 3:
+			day, err := strconv.Atoi(words[2])
+			if err != nil {
+				return &LineError{n, ErrSyntax}
+			}
+			if err := next.Void(words[1], day); err != nil {
+				return &LineError{n, err}
+			}
+		case len(words) == 2:
+			day, err := strconv.Atoi(words[0])
+			if err != nil {
+				return &LineError{n, ErrSyntax}
+			}
+			open = &pending{line: n, tx: store.Transaction{ID: words[1], Day: day}, rest: -1}
+		default:
+			return &LineError{n, ErrSyntax}
+		}
+	}
+	if err := flush(); err != nil {
+		return err
+	}
+	*s = *next
+	return nil
+}

@@ -6,8 +6,8 @@ Nine fixtures, about 95 seconds a pass. This is what a serving sweep is scored o
 
 [`depth/`](depth/) is a separate suite and is deliberately not picked up by that command —
 it is a floor check against damage at depth, costs most of the clock, and ranks nothing.
-[`graded/`](graded/) is separate too, for the comparisons this suite is too easy to settle:
-see [below](#graded).
+[`graded/`](graded/) and [`harness/`](harness/) are separate too, for the comparisons this
+suite is too easy to settle: see [below](#graded) and [harness](#harness).
 
 ## What is here
 
@@ -62,3 +62,17 @@ answer: weights, KV precision, thinking, sampling.
   run that goes wrong stops early. Every stage's tests must compile against the file as given.
 - `TestGradedFixturesDiscriminate` and `TestTheStagedSheetDiscriminates` hold each to a
   correct answer in `internal/eval/testdata`, and to near misses that are one edit from it.
+
+## Harness
+
+`harness/` holds a module of several files with its own specification, which only a harness
+can be given: [`ledger`](harness/ledger/), five packages and 26 hidden cases.
+
+    go run ./cmd/tier2 -offline -drivers claude-code,pi,codex -fixture tasks/harness/ledger -n 3 ...
+
+- Every file ends in `.txt` after its real name, the hidden tests under `tests/` included. They
+  are packages of their own (`package money_test`), so an answer's names cannot clash with them.
+- No error text in one may read like a compiler's, `syntax error` for example, because that is
+  how the grader tells a build that failed.
+- `TestTheModuleForHarnessesDiscriminates` holds it to a correct answer and to one near miss in
+  each package.

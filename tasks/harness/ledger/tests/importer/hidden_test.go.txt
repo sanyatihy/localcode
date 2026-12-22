@@ -1,0 +1,106 @@
+package importer_test
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"testing"
+
+	"ledger/importer"
+	"ledger/money"
+	"ledger/store"
+)
+
+// have is a store with one transaction in it, posted before any file is read.
+func have(t *testing.T) *store.Store {
+	t.Helper()
+	var s store.Store
+	if err := s.Post(store.Transaction{ID: "old", Day: 1, Postings: []store.Posting{{Account: "x", Amount: 5, Currency: "EUR"}, {Account: "y", Amount: -5, Currency: "EUR"}}}); err != nil {
+		t.Fatal(err)
+	}
+	return &s
+}
+
+func reads(t *testing.T, s *store.Store, text string) {
+	t.Helper()
+	if err := importer.Import(s, text); err != nil {
+		t.Fatalf("Import: %v\n%s", err, text)
+	}
+}
+
+func fails(t *testing.T, text string, line int, want error) {
+	t.Helper()
+	s := have(t)
+	err := importer.Import(s, text)
+	var at *importer.LineError
+	if !errors.As(err, &at) || at.Line != line || !errors.Is(err, want) {
+		t.Errorf("Import = %v, want line %d: %v\n%s", err, line, want, text)
+	}
+	if got := fmt.Sprint(s.Transactions(-99, 99), s.Accounts(), s.Balance("x", 99)); got != fmt.Sprint(have(t).Transactions(-99, 99), []string{"x", "y"}, map[string]int64{"EUR": 5}) {
+		t.Errorf("a refused file changed the store: %s\n%s", got, text)
+	}
+}
+
+func holds(t *testing.T, s *store.Store, account string, day int, want map[string]int64) {
+	t.Helper()
+	if got := s.Balance(account, day); !maps.Equal(got, want) {
+		t.Errorf("Balance(%q, %d) = %v, want %v", account, day, got, want)
+	}
+}
+
+func TestImport(t *testing.T) {
+	t.Run("reads a file", func(t *testing.T) {
+		s := have(t)
+		reads(t, s, "# opening\n\n2 a\n    x    1,000.00   EUR\n  # half of it\n\n   \n y -1000 EUR\n3 b\n x 2 USD\n y -2 USD")
+		holds(t, s, "x", 9, map[string]int64{"EUR": 100005, "USD": 200})
+		if got := s.Transactions(2, 3); len(got) != 2 || got[0].ID != "a" || got[1].ID != "b" {
+			t.Errorf("Transactions = %v", got)
+		}
+	})
+	t.Run("a posting takes what is left", func(t *testing.T) {
+		s := have(t)
+		reads(t, s, "2 a\n x 10 USD\n z\n x 3 EUR\n y -1 EUR\n x 4 CHF\n y -4 CHF\n")
+		holds(t, s, "z", 2, map[string]int64{"USD": -1000, "EUR": -200})
+		want := []store.Posting{{Account: "x", Amount: 1000, Currency: "USD"}, {Account: "z", Amount: -200, Currency: "EUR"}, {Account: "z", Amount: -1000, Currency: "USD"},
+			{Account: "x", Amount: 300, Currency: "EUR"}, {Account: "y", Amount: -100, Currency: "EUR"}, {Account: "x", Amount: 400, Currency: "CHF"}, {Account: "y", Amount: -400, Currency: "CHF"}}
+		if got := s.Transactions(2, 2); len(got) != 1 || fmt.Sprint(got[0].Postings) != fmt.Sprint(want) {
+			t.Errorf("Transactions = %v, want postings %v", got, want)
+		}
+		fails(t, "2 a\n x 10 USD\n z\n y\n", 4, importer.ErrSyntax)
+	})
+	t.Run("voids", func(t *testing.T) {
+		s := have(t)
+		reads(t, s, "2 a\n x 1 EUR\n y -1 EUR\nvoid a 4\nvoid old 3\n")
+		holds(t, s, "x", 2, map[string]int64{"EUR": 105})
+		holds(t, s, "x", 3, map[string]int64{"EUR": 100})
+		holds(t, s, "x", 4, map[string]int64{})
+		fails(t, "void a 4\n2 a\n x 1 EUR\n y -1 EUR\n", 1, store.ErrUnknown)
+		fails(t, "2 a\n x 1 EUR\n y -1 EUR\n\nvoid a 1\n", 5, store.ErrVoidDay)
+	})
+	t.Run("a line that is no form at all", func(t *testing.T) {
+		fails(t, "\n x 1 EUR\n", 2, importer.ErrSyntax)
+		fails(t, "2 a\n x 1 EUR\n y -1 EUR\nmonday b\n", 4, importer.ErrSyntax)
+		fails(t, "# c\n2 a b\n", 2, importer.ErrSyntax)
+		fails(t, "2 a\n x 1\n y -1 EUR\n", 2, importer.ErrSyntax)
+		fails(t, "void old 3\n x 1 EUR\n", 2, importer.ErrSyntax)
+		fails(t, "void old soon\n", 1, importer.ErrSyntax)
+		fails(t, "2 a\n x 1.5 EUR\n y -1 EUR\n", 2, money.ErrAmount)
+	})
+	t.Run("a transaction the store refuses", func(t *testing.T) {
+		fails(t, "2 a\n x 1 EUR\n y -1 EUR\n\n3 b\n x 1 EUR\n y -1 USD\n4 c\n x 1 EUR\n y -1 EUR\n", 5, store.ErrUnbalanced)
+		fails(t, "2 a\n x 1 EUR\n y -1 EUR\n3 old\n x 1 EUR\n y -1 EUR", 4, store.ErrDuplicate)
+		fails(t, "2 a\n x 1 EUR\n", 1, store.ErrEmpty)
+		fails(t, "2 a\nvoid old 3\n", 1, store.ErrEmpty)
+		fails(t, "2 a\n x 1 EUR\n y -2 EUR\nnonsense\n", 1, store.ErrUnbalanced)
+	})
+	t.Run("all or nothing", func(t *testing.T) {
+		text := "void old 1\n2 a\n x 1 EUR\n y -1 EUR\n"
+		fails(t, text+"?\n", 5, importer.ErrSyntax)
+		s := have(t)
+		if err := importer.Import(s, text+"?\n"); err == nil {
+			t.Error("a file with a line of nonsense was read")
+		}
+		reads(t, s, text)
+		holds(t, s, "x", 9, map[string]int64{"EUR": 100})
+	})
+}

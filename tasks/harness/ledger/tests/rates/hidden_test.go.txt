@@ -1,0 +1,70 @@
+package rates_test
+
+import (
+	"errors"
+	"testing"
+
+	"ledger/rates"
+)
+
+type ask struct {
+	amount   int64
+	from, to string
+	day      int
+	want     int64
+}
+
+func check(t *testing.T, r *rates.Table, asks ...ask) {
+	t.Helper()
+	for _, a := range asks {
+		if got, err := r.Convert(a.amount, a.from, a.to, a.day); err != nil || got != a.want {
+			t.Errorf("Convert(%d, %s, %s, %d) = %d, %v; want %d", a.amount, a.from, a.to, a.day, got, err, a.want)
+		}
+	}
+}
+
+func TestRates(t *testing.T) {
+	t.Run("a rate holds until the next", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 20, 3_000_000)
+		r.Set("USD", 5, 1_000_000)
+		r.Set("USD", 10, 2_000_000)
+		r.Set("USD", 10, 4_000_000)
+		r.Set("USD", -3, 5_000_000)
+		check(t, r, ask{100, "USD", "EUR", 5, 100}, ask{100, "USD", "EUR", 9, 100}, ask{100, "USD", "EUR", 10, 400},
+			ask{100, "USD", "EUR", 19, 400}, ask{100, "USD", "EUR", 99, 300}, ask{100, "USD", "EUR", 0, 500})
+	})
+	t.Run("rounds once with a half to even", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 1, 500_000)
+		r.Set("GBP", 1, 2_000_000)
+		r.Set("JPY", 1, 333_333)
+		check(t, r, ask{5, "USD", "EUR", 1, 2}, ask{7, "USD", "EUR", 1, 4}, ask{-5, "USD", "EUR", 1, -2},
+			ask{-7, "USD", "EUR", 1, -4}, ask{-1, "USD", "EUR", 1, 0}, ask{-3, "GBP", "EUR", 1, -6},
+			// 0.75 of a cent: rounded on the way through the base it would be 0.
+			ask{3, "USD", "GBP", 1, 1}, ask{-3, "USD", "GBP", 1, -1}, ask{2, "USD", "GBP", 1, 0},
+			ask{100, "EUR", "JPY", 1, 300})
+	})
+	t.Run("is exact for large amounts", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 1, 1_000_001)
+		check(t, r, ask{900_719_925_474_099_300, "USD", "EUR", 1, 900_720_826_194_024_774},
+			ask{4_000_000_000_000_000_001, "EUR", "EUR", 1, 4_000_000_000_000_000_001})
+	})
+	t.Run("the base and a currency to itself", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 1, 2_000_000)
+		r.Set("EUR", 1, 7_000_000)
+		check(t, r, ask{100, "EUR", "USD", 1, 50}, ask{100, "USD", "EUR", 1, 200}, ask{33, "CHF", "CHF", 1, 33},
+			ask{33, "USD", "USD", 0, 33})
+	})
+	t.Run("no rate in force", func(t *testing.T) {
+		r := rates.New("EUR")
+		r.Set("USD", 10, 1_000_000)
+		for _, a := range []ask{{1, "USD", "EUR", 9, 0}, {1, "EUR", "USD", 9, 0}, {1, "USD", "CHF", 10, 0}, {1, "CHF", "USD", 10, 0}, {0, "CHF", "EUR", 10, 0}} {
+			if got, err := r.Convert(a.amount, a.from, a.to, a.day); !errors.Is(err, rates.ErrNoRate) {
+				t.Errorf("Convert(%d, %s, %s, %d) = %d, %v; want ErrNoRate", a.amount, a.from, a.to, a.day, got, err)
+			}
+		}
+	})
+}

@@ -18,12 +18,13 @@ func TestSandboxedWrapsOnlyWhenARunAsksForIt(t *testing.T) {
 		t.Errorf("an online run was changed: %s %v", name, args)
 	}
 
+	t.Setenv("HOME", "/h")
 	offline := eval.Run{Workdir: "/w", SandboxProfile: "/repo/harness/offline.sb"}
 	name, args = sandboxed(offline, "pi", []string{"-p", "fix it"})
 	if name != "sandbox-exec" {
 		t.Errorf("offline run executes %q, not the sandbox", name)
 	}
-	want := []string{"-f", "/repo/harness/offline.sb", "pi", "-p", "fix it"}
+	want := []string{"-f", "/repo/harness/offline.sb", "-D", "HOME=/h", "pi", "-p", "fix it"}
 	if !slices.Equal(args, want) {
 		t.Errorf("args = %v, want %v", args, want)
 	}
@@ -40,6 +41,10 @@ func TestTheCommittedOfflineProfileDeniesTheNetworkButKeepsLoopback(t *testing.T
 	body := string(b)
 	if !strings.Contains(body, "(deny network*)") {
 		t.Error("the profile no longer denies the network")
+	}
+	// A harness runs with its permission prompts off in here.
+	if !strings.Contains(body, "(deny file-write*)") {
+		t.Error("the profile no longer confines what is written")
 	}
 	// Without loopback the model itself is unreachable, and every harness would fail for
 	// a reason that has nothing to do with being offline.

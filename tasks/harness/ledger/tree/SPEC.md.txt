@@ -1,0 +1,76 @@
+# Ledger
+
+Double-entry bookkeeping in several currencies. A day is a whole number, and later days are
+larger. An amount is a whole number of cents.
+
+## money
+
+- `Parse` reads an optional `-`, then digits, then optionally a `.` and exactly two digits. The
+  digits before the point may have commas, and then every group of three has one: `1234.56`,
+  `1,234.56`, `-0.05` and `7` are amounts, and `1,23`, `1234,567`, `.50`, `5.`, `1.5`, `+5` and
+  the empty string are not. An amount that does not fit in an int64 of cents is not one either.
+  What is not an amount gives `ErrAmount`.
+- `Format` writes an amount with its commas and always two digits of cents: `-1,234.56`,
+  `0.00`. `Parse` reads back whatever `Format` writes.
+
+## rates
+
+- `Set` gives the value of one unit of a currency in the base currency, in millionths, from a
+  day on. It holds until the next day that has a rate for that currency. Setting a day again
+  replaces that day's rate. Rates may be set in any order of day.
+- `Convert` turns an amount of one currency into another at the rates in force on a day. The
+  result is exact until the end and rounded once, to the nearest cent, with a half going to the
+  even cent.
+- The base currency is always worth 1. Converting a currency to itself changes nothing and
+  needs no rate. Otherwise a currency with no rate in force that day gives `ErrNoRate`.
+
+## store
+
+- `Post` adds a transaction. It refuses one with fewer than two postings (`ErrEmpty`), one whose
+  postings do not sum to zero in each currency separately (`ErrUnbalanced`), and one whose ID has
+  been posted before, voided since or not (`ErrDuplicate`). The first of these that applies, in
+  this order, is the error.
+- `Void` cancels a transaction from a day on: at the end of that day and later it counts for
+  nothing, and before it, it still counts. The errors are `ErrUnknown` for an ID never posted,
+  `ErrVoided` for one already voided, and `ErrVoidDay` for a day before the transaction's own.
+- A refused `Post` or `Void` changes nothing.
+- Accounts are paths: `assets:cash` is below `assets`. `Balance` gives, for each currency, what
+  an account and everything below it hold at the end of a day. A currency that comes to zero is
+  not in the result.
+- `Transactions` gives the transactions dated from one day to another, both included, voided
+  ones too, by day and within a day in the order they were posted.
+- `Accounts` gives every account that has ever had a posting, and every account above one of
+  those, each once. An account comes directly before the accounts below it, and accounts side by
+  side are in the order of their last part: `a`, `a:b`, `a-b`.
+- The store shares no memory with its caller. Changing a transaction after posting it, or
+  anything the store returned, does not change the store.
+
+## importer
+
+`Import` reads a text file into a store.
+
+- A blank line, and a line whose first character after any spaces is `#`, is ignored.
+- `<day> <id>` starts a transaction. The lines after it that start with a space are its
+  postings: `<account> <amount> <currency>`, with any number of spaces between.
+- One posting of a transaction may be an account alone. It takes what the others leave over: in
+  its place come postings to that account, one for each currency the others do not sum to zero
+  in, by currency code. A second one in the same transaction is `ErrSyntax`.
+- `void <id> <day>` voids a transaction, posted earlier in the file or before.
+- Any other line is `ErrSyntax`, and so is a day that is not a whole number and a posting before
+  any transaction. A `void` line ends the transaction above it. An amount that is not one is
+  `money.ErrAmount`.
+- Import is all or nothing. When anything in the file is refused, the store is as it was, and the
+  error is a `*LineError` with the number of the line that is wrong, counting every line from 1,
+  and the error itself. A transaction the store refuses is wrong at the line that starts it, and
+  is refused before anything in the file after its postings is looked at.
+
+## report
+
+- `Statement` lists every account whose balance at the end of the day is not empty, in the order
+  `Accounts` gives, one line each: two spaces for each level it is below the top, the last part
+  of its name, a space, and its balance in the report's currency. An account's currencies are
+  converted one at a time, at that day's rates, and the results added.
+- `Change` is what an account's worth in the report's currency changed by over some days: its
+  worth at the end of the last day, at that day's rates, less its worth at the end of the day
+  before the first, at that day's rates.
+- An error from converting is returned, with no text and a zero amount.

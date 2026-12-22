@@ -2,9 +2,12 @@
 ;;
 ;; Enforced by the kernel rather than by environment variables, because a harness that
 ;; ignores HTTPS_PROXY would otherwise be recorded as working offline when it was online
-;; the whole time. Everything else a harness does — files, processes, Mach services — is
-;; left alone: the question is whether it can work without a network, not whether it
-;; survives a general sandbox.
+;; the whole time.
+;;
+;; Writes are held to where a scored run belongs, the temporary directories its checkout and
+;; state are in and the toolchains' caches, because the harnesses run with their permission
+;; prompts off. The shell's startup file is closed too: a login shell inside would read back
+;; the keys the harness was not given.
 ;;
 ;; Applied with `cmd/tier2 -offline`, which wraps the harness in `sandbox-exec -f`. The
 ;; machine's own network is untouched, so this can be run while somebody is using it.
@@ -12,3 +15,8 @@
 (allow default)
 (deny network*)
 (allow network* (local ip) (remote ip "localhost:*"))
+(deny file-write*)
+(allow file-write* (subpath "/private/var/folders") (subpath "/private/tmp") (subpath "/dev")
+                   (subpath (string-append (param "HOME") "/Library/Caches"))
+                   (subpath (string-append (param "HOME") "/.cache")))
+(deny file-read* (literal (string-append (param "HOME") "/.zshrc")))

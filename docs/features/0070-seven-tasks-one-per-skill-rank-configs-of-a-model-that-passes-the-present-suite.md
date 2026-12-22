@@ -59,10 +59,12 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
       traffic, with a named amount of memory held beside it
 - [x] Two or three patch tasks with partial credit, held to references and near misses, that
       Qwen4 does not pass every time
-- [ ] `cmd/tier2` compares Claude Code, Pi and Codex on a task of several files, in
+- [x] `cmd/tier2` compares Claude Code, Pi and Codex on a task of several files, in
       alternating runs, by hidden cases, time and tokens
-- [ ] A Pi session's reply may take a quarter of the served context, so long thinking does not
-      end the session
+- [ ] A Pi or Claude Code session's reply may take a quarter of the served context, so long
+      thinking does not end the session
+- [ ] The graded tasks' hidden tests share no name with an answer, the sheet's first stage turns
+      on reading order alone, and a stage may reply at the length the harnesses may
 - [ ] TECH records Qwen4 on the node at two KV precisions and three thinking levels, and the
       three harnesses, with what each comparison decides
 
@@ -78,3 +80,7 @@ Changed: `internal/eval`, `cmd/report`, `cmd/tier2`, a replay command, `tasks`,
 - 2026-12-21 · Qwen4 passed the one-shot spreadsheet task 4 times of 4, so it can show no
   setting worse. On the owner's suggestion of long tasks that fail fast, it is now six stages
   in one conversation, the later ones harder, and a run ends at its first failing stage.
+- 2026-12-22 · The graded tasks are revised after their first comparisons: 17 of 20 sheet runs
+  stopped at one sentence of stage 1, an empty cell, which said nothing about the setting; a
+  hidden test's name clashed with an answer's; and a 32,768 cap a stage cut off xhigh, where
+  the harnesses allow 65,536.

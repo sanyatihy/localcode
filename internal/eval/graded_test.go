@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +124,69 @@ func TestGradedFixturesDiscriminate(t *testing.T) {
 				if got != FailTest || n == 0 {
 					t.Errorf("the answer that %s scored %q with %d (%s), want a failed test and some credit", m.label, got, n, detail)
 				}
+			}
+		})
+	}
+}
+
+func TestTheModuleForHarnessesDiscriminates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles and runs go test per case")
+	}
+	loaded, err := LoadTask(filepath.Join("..", "..", "tasks", "harness", "ledger", "task.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := Tier2From(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	correct := map[string]string{}
+	root := filepath.Join("testdata", "module", "ledger")
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(root, path)
+		correct[strings.TrimSuffix(rel, ".txt")] = string(body)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	score := func(t *testing.T, writes map[string]string) Result {
+		t.Helper()
+		res, _, err := RunTier2(context.Background(), &fakeDriver{name: "fake", writes: writes}, task, Conditions{Desk: unattended(t)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	t.Run("answers", func(t *testing.T) {
+		t.Parallel()
+		if got := score(t, nil); got.Outcome != FailTest || got.CasesPassed > task.Cases/4 {
+			t.Errorf("the module as given scored %q with %d of %d: it must compile and fail most", got.Outcome, got.CasesPassed, task.Cases)
+		}
+		if got := score(t, correct); got.Outcome != Pass || got.CasesPassed != task.Cases {
+			t.Errorf("a correct answer scored %q with %d of %d (%s)", got.Outcome, got.CasesPassed, task.Cases, got.Detail)
+		}
+	})
+	for file, m := range map[string]nearMiss{
+		"money/money.go":       {"allows commas anywhere", `(\d+|\d{1,3}(,\d{3})+)`, `(\d[\d,]*)`},
+		"rates/rates.go":       {"rounds every half away from zero", "(c == 0 && q.Bit(0) == 1)", "c == 0"},
+		"store/store.go":       {"takes a longer name for one below", `strings.HasPrefix(p.Account, account+":")`, "strings.HasPrefix(p.Account, account)"},
+		"importer/importer.go": {"imports what comes before the mistake", "next := s.Clone()", "next := s"},
+		"report/report.go":     {"counts the first day as already there", "first-1)", "first)"},
+	} {
+		t.Run(m.label, func(t *testing.T) {
+			t.Parallel()
+			writes := map[string]string{}
+			for name, body := range correct {
+				writes[name] = body
+			}
+			writes[file] = edited(t, correct[file], m)
+			if got := score(t, writes); got.Outcome != FailTest || got.CasesPassed < task.Cases/2 || got.CasesPassed == task.Cases {
+				t.Errorf("scored %q with %d of %d, want a failed test that keeps the rest", got.Outcome, got.CasesPassed, task.Cases)
 			}
 		})
 	}
