@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// Codex and Pi send an effort of their own, and a model refuses one it does not have. Only the
+// Every harness sends an effort of its own, and a model refuses one it does not have. Only the
 // model whose levels are known here is given one, the one the node serves, and the user's
 // arguments come after it.
-func TestCodexAndPiAskQwen4ForTheServedEffort(t *testing.T) {
+func TestEveryHarnessAsksQwen4ForTheServedEffort(t *testing.T) {
 	for model, want := range map[string]bool{"Qwen4-35B-A3B-UD-Q4_K_M.gguf": true, "Qwen3.8-27B-Q4_K_M.gguf": false} {
 		s := Session{Served: Served{Endpoint: "http://127.0.0.1:8081", Model: model, Context: 49152}}
 		codex, err := openCodex(s)
@@ -19,6 +19,22 @@ func TestCodexAndPiAskQwen4ForTheServedEffort(t *testing.T) {
 		}
 		if got := slices.Contains(codex.Args, `model_reasoning_effort="xhigh"`); got != want {
 			t.Errorf("%s: Codex given xhigh %v, want %v", model, got, want)
+		}
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Dir(ClaudeCodeEnvFile(root)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ClaudeCodeEnvFile(root), []byte("ANTHROPIC_AUTH_TOKEN=\"local\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		defer func(f func() string) { LocalEnvFile = f }(LocalEnvFile)
+		LocalEnvFile = func() string { return "" }
+		claude, err := openClaude(Session{Root: root, Served: s.Served})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(claude.Args, "--effort=xhigh"); got != want {
+			t.Errorf("%s: Claude Code given xhigh %v, want %v (%q)", model, got, want, claude.Args)
 		}
 		pi, err := openPi(s)
 		if err != nil {
