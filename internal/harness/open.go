@@ -107,6 +107,11 @@ func openClaude(s Session) (Opened, error) {
 	// Joined with `=`, because both take a list and would swallow the user's prompt as part
 	// of it.
 	args := []string{"--disallowedTools=WebSearch"}
+	if isQwen4(s.Model) {
+		// Claude Code sends its own effort level, from the user's settings, and the server takes
+		// it as Qwen4's. Its medium and max are levels Qwen4 refuses with HTTP 400.
+		args = append(args, "--effort="+qwen4Effort)
+	}
 	if s.Search {
 		servers, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
 			"exa": map[string]string{"type": "http", "url": SearchURL}}})

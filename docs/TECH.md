@@ -1554,10 +1554,12 @@ peaked up to 0.5 GB higher. Both sides slowed by about 15% through the night, so
 overlap and the pairs are what to read. Six of six one way comes by chance one time in 32.
 
 **Every path asks for xhigh.** `config/node-qwen4.env` sets `CHAT_TEMPLATE_KWARGS` to
-`{"reasoning_effort":"xhigh"}`, which is what a request that names no effort gets: Claude Code
-names none and asks only for adaptive thinking. Pi asks for its own default, high, so `localcode`
-passes it `--thinking xhigh`, and Codex gets `model_reasoning_effort="xhigh"`. A request that
-names an effort keeps it, read back from the rendered prompt's `Reasoning effort is set to`.
+`{"reasoning_effort":"xhigh"}`, which is what a request that names no effort gets. Each harness
+names one of its own, and the server takes it as Qwen4's: Claude Code sends `output_config.effort`
+from the user's `effortLevel`, Pi its default thinking level, high, and Codex its configured
+effort. So `localcode` passes Claude Code `--effort=xhigh`, Pi `--thinking xhigh` and Codex
+`model_reasoning_effort="xhigh"`, read back from the rendered prompt's `Reasoning effort is set
+to`. Claude Code's `medium` and `max` are refused by the template with HTTP 400.
 
 **A default effort turns thinking off into an error.** The template refuses `enable_thinking`
 false at any effort but `off`, and the server's default fills the effort in, so a request
