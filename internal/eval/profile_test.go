@@ -208,3 +208,24 @@ func TestThinkingKwargsComesFromTheProfile(t *testing.T) {
 		}
 	}
 }
+
+// Thinking off carries the profile's own extra settings, and thinking on does not: a server that
+// names a default effort would otherwise turn thinking off into a refused request.
+func TestThinkingOffCarriesTheProfilesOffSettings(t *testing.T) {
+	p := &Profile{Name: "p", Thinking: ThinkingSpec{Mechanism: MechanismChatTemplateKwarg, Key: "enable_thinking",
+		Off: map[string]any{"reasoning_effort": "off"}}}
+	off, err := p.ThinkingKwargs(false)
+	if err != nil || off["enable_thinking"] != false || off["reasoning_effort"] != "off" {
+		t.Errorf("off = %v, %v", off, err)
+	}
+	if on, _ := p.ThinkingKwargs(true); len(on) != 1 || on["enable_thinking"] != true {
+		t.Errorf("on = %v", on)
+	}
+	q, err := LoadProfile(filepath.Join("..", "..", "config", "profiles", "qwen4.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off, _ := q.ThinkingKwargs(false); off["reasoning_effort"] != "off" {
+		t.Errorf("Qwen4's thinking off is %v, which the node's xhigh default turns into a refusal", off)
+	}
+}

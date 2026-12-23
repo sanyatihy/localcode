@@ -50,12 +50,26 @@ def fill(endpoint, target, slot, text):
     return text[:chars]
 
 
+def thinking_off(endpoint):
+    """The template switches that turn thinking off. Qwen4's refuses thinking off at any effort
+    but `off`, and a server may name a default effort, so it is told both; another model's
+    template may know no `off` effort, so it is told only the toggle."""
+    off = {"enable_thinking": False}
+    try:
+        with urllib.request.urlopen(endpoint + "/props", timeout=10) as r:
+            if "qwen4" in r.read().decode().lower():
+                off["reasoning_effort"] = "off"
+    except (OSError, ValueError):
+        pass
+    return off
+
+
 def main():
     endpoint, target, slot = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     body = fill(endpoint, target, slot, corpus(pathlib.Path(__file__).resolve().parent.parent))
     json.dump({"messages": [{"role": "user", "content": body + ASK}],
                "max_tokens": 128, "temperature": 0,
-               "chat_template_kwargs": {"enable_thinking": False}}, sys.stdout)
+               "chat_template_kwargs": thinking_off(endpoint)}, sys.stdout)
 
 
 if __name__ == "__main__":

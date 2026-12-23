@@ -32,6 +32,10 @@ type Profile struct {
 type ThinkingSpec struct {
 	Mechanism string `json:"mechanism"` // chat_template_kwarg
 	Key       string `json:"key"`
+
+	// Off is sent beside the key when thinking is off. A server may name a default effort, and
+	// a template that refuses thinking off at any effort but `off` then refuses the request.
+	Off map[string]any `json:"off,omitempty"`
 }
 
 // MechanismChatTemplateKwarg is the only mechanism implemented. A profile naming another is
@@ -84,7 +88,13 @@ func (p *Profile) ThinkingKwargs(on bool) (map[string]any, error) {
 	if p.Thinking.Mechanism != MechanismChatTemplateKwarg || p.Thinking.Key == "" {
 		return nil, fmt.Errorf("profile %q cannot switch thinking", p.Name)
 	}
-	return map[string]any{p.Thinking.Key: on}, nil
+	kwargs := map[string]any{p.Thinking.Key: on}
+	if !on {
+		for k, v := range p.Thinking.Off {
+			kwargs[k] = v
+		}
+	}
+	return kwargs, nil
 }
 
 // SamplingFor returns the model's own recommended sampling for a mode. Callers get an

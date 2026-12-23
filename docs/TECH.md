@@ -1494,7 +1494,7 @@ prompt of 236,000. The committed config, three times between the others, is the 
 The draft head is worth 1.4x on decode for 1.3 GB and 30 s on a full prompt. KV at f16 does not
 fit beside the held 2 GB at 262,144: it read 177,000 tokens where the others read 70,000, as
 the prompt cache lost the conversations. A batch of 1,024 read the full prompt 6% faster in its
-one run, outside the committed spread; it is the one candidate left, for 0.6 GB.
+one run, outside the committed spread, and 0076 took it (below).
 
 **Thinking is the setting that changes answers, and off is not usable for code.** Graded tasks
 at 131,072 ([first round](data/2026-12-21-m5max-36gb-0070-quality.jsonl),
@@ -1510,7 +1510,7 @@ at 131,072 ([first round](data/2026-12-21-m5max-36gb-0070-quality.jsonl),
 | high, KV f16 | 2 of 4 | 11, 6, 11, 0 | 6–7 min | 2, 3, 2, 2 at a 32,768 cap |
 
 xhigh leads high on both tasks and took about as long on the transaction store, but every range
-overlaps, so by the rule the two are level and high stays. It is the next setting to try. KV
+overlaps, so by the rule the two are level; 0076 ran them twelve passes a side (below). KV
 f16 is no better than q8_0, which stays. One more `txn-store` run at high failed to compile on
 a name its hidden test also declared; it is void and not counted, and the tests' own names now
 start with `vt`. The sheet's rows at a 32,768 cap a stage
@@ -1533,6 +1533,36 @@ Claude Code asks it to go on when a reply is cut off, and Pi ends the session
 ([trial rows](data/2026-12-21-m5max-36gb-0070-harness-trial.jsonl)). So `localcode` gives both a
 quarter of the served context for a reply, 65,536 here, where Pi had 32,768 and failed at it
 twice; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` in a machine's own `claude-code.env` overrides it.
+
+### Thinking at xhigh and a batch of 1,024, served by the owner's choice (0076)
+
+**Effort**, high and xhigh in twelve alternating passes each over `tasks/graded` at 262,144
+([rows](data/2026-12-22-m5max-36gb-0076-effort.jsonl)):
+
+| effort | hidden cases a pass | `txn-store` | `sheet` stages, mean | a pass | generated a pass |
+|---|---|---|---|---|---|
+| high | 60% (17–100) | 95 of 132, 7 whole, 3 at 0–2 | 2.9 | 14.5 min | 68,000 |
+| xhigh | 70% (34–100) | 109 of 132, 8 whole, 1 at 0–2 | 3.5 | 19 min | 89,000 |
+
+xhigh took 7 of the 12 pairs. Every range overlaps, so by 0070's rule the two are level; the owner
+chose xhigh for fewer collapsed answers at about 30% more time.
+
+**Batch**, the committed 512 and `UBATCH_SIZE=1024` in turn over six cold starts each
+([rows](data/2026-12-22-m5max-36gb-0076-batch.jsonl)): 1,024 read the full prompt 4–8% faster
+and finished the conversations taking turns 4–8% sooner in all six pairs, decoded the same, and
+peaked up to 0.5 GB higher. Both sides slowed by about 15% through the night, so their ranges
+overlap and the pairs are what to read. Six of six one way comes by chance one time in 32.
+
+**Every path asks for xhigh.** `config/node-qwen4.env` sets `CHAT_TEMPLATE_KWARGS` to
+`{"reasoning_effort":"xhigh"}`, which is what a request that names no effort gets: Claude Code
+names none and asks only for adaptive thinking. Pi asks for its own default, high, so `localcode`
+passes it `--thinking xhigh`, and Codex gets `model_reasoning_effort="xhigh"`. A request that
+names an effort keeps it, read back from the rendered prompt's `Reasoning effort is set to`.
+
+**A default effort turns thinking off into an error.** The template refuses `enable_thinking`
+false at any effort but `off`, and the server's default fills the effort in, so a request
+sending `enable_thinking: false` alone gets HTTP 500. Thinking off is `reasoning_effort: "off"`,
+which Pi sends for its off level and Qwen4's profile adds for the scorer's `-thinking off`.
 
 ## llama.cpp against MLX
 

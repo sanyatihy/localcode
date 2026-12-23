@@ -1,9 +1,9 @@
 ---
 id: 0076
 title: The node serves the thinking effort and batch size that a dozen runs each prefer
-status: Draft
+status: Submitted
 created: 2026-12-22
-submitted:
+submitted: 2026-12-22
 needs:
 ---
 
@@ -43,12 +43,19 @@ Files: `cmd/eval`, `config/node-qwen4.env`, `internal/harness/open.go`,
 
 ## Tasks
 
-- [ ] `cmd/eval` numbers its passes from a given first one, so alternating invocations make one
+- [x] `cmd/eval` numbers its passes from a given first one, so alternating invocations make one
       run of numbered passes
-- [ ] High and xhigh over `tasks/graded`, twelve alternating passes a side, and the committed
+- [x] High and xhigh over `tasks/graded`, twelve alternating passes a side, and the committed
       batch and 1,024 by `scripts/replay.py`, six cold starts each, are recorded in `docs/data`
-- [ ] The node serves the winner of each, and every harness asks for the served effort, or
+- [x] The node serves the winner of each, and every harness asks for the served effort, or
       nothing changes because they are level
-- [ ] TECH records both comparisons and what each decided
+- [x] TECH records both comparisons and what each decided
+- [x] Review: `make smoke` and the ladder's fill say thinking off both ways to Qwen4, which the
+      served default effort would otherwise refuse, and `-first-pass` is bounded
 
 ## Log
+- 2026-12-23 · Both came out level by 0070's rule, and the owner chose to serve them anyway:
+  xhigh for 70% of the graded cases against 60% and fewer collapsed answers, at about 30% more
+  time; a batch of 1,024 for being faster in all six pairs. A server default effort makes the
+  template refuse `enable_thinking` false alone, so Qwen4's profile sends `reasoning_effort` off
+  with it.

@@ -121,6 +121,13 @@ func openClaude(s Session) (Opened, error) {
 	return Opened{Args: args, Env: env, Writable: homeDirs(".claude")}, nil
 }
 
+// qwen4Effort is the reasoning effort every harness asks Qwen4 for, the one the node serves by
+// default too (config/node-qwen4.env). The owner chose xhigh over high in 0076: 70% of the
+// graded cases against 60%, and fewer collapsed answers, for about 30% more time.
+const qwen4Effort = "xhigh"
+
+func isQwen4(model string) bool { return strings.Contains(strings.ToLower(model), "qwen4") }
+
 func openPi(s Session) (Opened, error) {
 	env := append(piEnv(s.parent), "LOCALCODE_ENDPOINT="+s.Endpoint, "LOCALCODE_MODEL="+s.Model,
 		"LOCALCODE_CONTEXT="+strconv.Itoa(s.Context))
@@ -129,6 +136,11 @@ func openPi(s Session) (Opened, error) {
 	}
 	args := []string{"-e", filepath.Join(s.Root, "harness", "pi", "served.js"),
 		"--provider", "localcode", "--model", s.Model}
+	if isQwen4(s.Model) {
+		// Pi asks for its own default, high, which the server's default does not override. A
+		// --thinking the user passes comes after this one, and is the one Pi takes.
+		args = append(args, "--thinking", qwen4Effort)
+	}
 	if s.Briefing != "" {
 		args = append(args, "--append-system-prompt", s.Briefing)
 	}
@@ -142,10 +154,10 @@ func openCodex(s Session) (Opened, error) {
 	args = append(args, set("model_providers.localcode", fmt.Sprintf(
 		`{name="localcode", base_url=%s, wire_api="responses"}`, strconv.Quote(s.Endpoint+"/v1")))...)
 	args = append(args, set("model_context_window", strconv.Itoa(s.Context))...)
-	if strings.Contains(strings.ToLower(s.Model), "qwen4") {
+	if isQwen4(s.Model) {
 		// The user's own default is often `medium`, and Qwen4 answers that with HTTP 400: it
-		// takes low, high and xhigh. High is what it does when nothing is asked.
-		args = append(args, set("model_reasoning_effort", `"high"`)...)
+		// takes low, high and xhigh.
+		args = append(args, set("model_reasoning_effort", strconv.Quote(qwen4Effort))...)
 	}
 	// Its shell snapshot runs ~/.zshrc and hands every command what that exports, which brings
 	// back the keys the environment above was cleared of.

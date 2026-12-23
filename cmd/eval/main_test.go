@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -129,5 +130,45 @@ func TestEveryRowNamesTheMachineTheFileDeclares(t *testing.T) {
 		if row.Machine != "testbox" {
 			t.Errorf("a %s row names machine %q, want testbox from %s", row.Kind, row.Machine, machine)
 		}
+	}
+}
+
+// Passes are recorded from the number given, so two settings run in turn make one numbered run.
+func TestPassesAreNumberedFromTheFirstGiven(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/props") {
+			_, _ = w.Write([]byte(`{"model_path":"/m/Qwen.gguf","default_generation_settings":{"n_ctx":32768}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"no tool call"}}]}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	machine := filepath.Join(dir, "machine.json")
+	if err := os.WriteFile(machine, []byte(`{"machine":"testbox","min_headroom_gb":0.5,`+
+		`"desk_profiles":[{"name":"attended","ceiling_tokens":57344}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	results := filepath.Join(dir, "rows.jsonl")
+	_ = runEval(t, "-task", repo("tasks", "toolcall-read-file.json"), "-endpoint", srv.URL, "-machine", machine,
+		"-model-profile", repo("config", "profiles", "qwen3.8.json"), "-results", results, "-force",
+		"-n", "2", "-first-pass", "5")
+	b, err := os.ReadFile(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var row eval.Row
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, row.Repeat)
+	}
+	if fmt.Sprint(got) != "[5 6]" {
+		t.Errorf("passes recorded as %v, want [5 6]", got)
+	}
+	if err := runEval(t, "-task", repo("tasks", "toolcall-read-file.json"), "-first-pass", "-1"); err == nil {
+		t.Error("a negative first pass was taken")
 	}
 }
