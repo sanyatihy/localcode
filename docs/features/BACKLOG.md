@@ -150,3 +150,6 @@ trigger nobody watches is not an idea, it is a hedge.
 - **Stop the model when the session ends** — the launcher starts the node's model on demand
   and leaves it running until `localcode stop`, holding about 28 GB. From 0068, dropped. Promote
   when: an idle model has crowded out other work on the node, or the owner asks.
+- **The measurement tools in a repository of their own** — the scorer, harness comparison,
+  replay, ladder, graded tasks and reports, apart from the launcher. Promote when: the owner
+  decides localcode is the launcher alone.
