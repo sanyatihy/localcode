@@ -109,6 +109,13 @@ func openClaude(s Session) (Opened, error) {
 	// Joined with `=`, because both take a list and would swallow the user's prompt as part
 	// of it.
 	args := []string{"--disallowedTools=WebSearch"}
+	if s.Confined {
+		// Ahead of the wrappers on its PATH, so a listed form is refused before it runs, with
+		// Claude Code's own message.
+		for _, rule := range claudeDenyRules() {
+			args = append(args, "--disallowedTools="+rule)
+		}
+	}
 	if isQwen4(s.Model) {
 		// Claude Code sends its own effort level, from the user's settings, and the server takes
 		// it as Qwen4's. Its medium and max are levels Qwen4 refuses with HTTP 400.
@@ -192,6 +199,9 @@ func openCodex(s Session) (Opened, error) {
 		// Codex confines its own commands with the same mechanism, and macOS refuses one
 		// sandbox inside another: every command would fail. The outer one holds it instead.
 		args = append(args, set("sandbox_mode", `"danger-full-access"`)...)
+		// Its commands otherwise run in a login shell, whose startup puts /usr/bin and
+		// Homebrew back ahead of the wrappers the launcher put first on PATH.
+		args = append(args, set("allow_login_shell", "false")...)
 	}
 	return Opened{Args: args, Env: s.parent, Writable: homeDirs(".codex")}, nil
 }

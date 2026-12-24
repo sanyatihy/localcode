@@ -87,14 +87,7 @@ func TestClaudeIsGivenAQuarterOfTheContextForAReply(t *testing.T) {
 // by skipping permissions, and then theirs is the only one it is given.
 func TestClaudeOpensInAcceptEditsModeUnlessTheUserNamesOne(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Dir(ClaudeCodeEnvFile(root)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(ClaudeCodeEnvFile(root), []byte("ANTHROPIC_AUTH_TOKEN=\"local\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	defer func(f func() string) { LocalEnvFile = f }(LocalEnvFile)
-	LocalEnvFile = func() string { return "" }
+	writeClaudeEnv(t, root)
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)

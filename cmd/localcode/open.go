@@ -105,12 +105,17 @@ func servedContext(endpoint string) (int, string, error) {
 }
 
 // confine puts a harness inside the seatbelt policy below, with the network open unless net
-// is false.
+// is false and the wrappers for the listed commands first on its PATH.
 func confine(h harness.Opened, cwd string, net bool) (harness.Opened, error) {
 	state, err := repoState(cwd)
 	if err != nil {
 		return h, err
 	}
+	guard, err := writeGuard()
+	if err != nil {
+		return h, err
+	}
+	h.Env = withPathFirst(h.Env, guard)
 	profile, err := writeSandboxProfile(state, cwd, net, h.Writable)
 	if err != nil {
 		return h, err

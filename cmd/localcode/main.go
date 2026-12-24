@@ -81,6 +81,10 @@ type opts struct {
 }
 
 func main() {
+	// Linked under a guarded command's name, this binary is that command's wrapper.
+	if name := filepath.Base(os.Args[0]); harness.Guarded(name) {
+		os.Exit(guard(name, os.Args[1:], os.Stderr))
+	}
 	code, err := run(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "localcode: "+err.Error())
@@ -848,6 +852,25 @@ func writeSandboxProfile(state, cwd string, net bool, agentState []string) (stri
 		b.WriteString("(allow network* (remote unix-socket))\n")
 	}
 
+	// Last, so no writable root above them and no line of the writable file reopens them:
+	// the wrappers, and this binary they are links to, are what stands between a session and
+	// the listed commands.
+	guard, err := guardDir()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(guard); err == nil {
+		guard = resolved
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("could not find this binary: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	fmt.Fprintf(&b, "(deny file-write* (subpath %s) (literal %s))\n", sbplString(guard), sbplString(self))
+
 	path := filepath.Join(state, "sandbox.sb")
 	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 		return "", fmt.Errorf("could not write %s: %w", path, err)
@@ -1132,6 +1155,8 @@ func sandboxBriefing(cwd string) string {
 		strings.Join(denied, ", ") + ", which hold credentials this work does not need: " +
 		"a refusal there is final, so report it rather than routing around it. " +
 		worktreeBriefing(cwd) +
+		strings.Join(harness.RefusedForms(), ", ") + " are refused here: say one is needed rather than " +
+		"working around it. " +
 		"If a write fails with `operation not permitted` on a path outside those, " +
 		"do not work around it: report the path, and tell the user it is allowed by " +
 		"adding that path to " + cfg + "."
