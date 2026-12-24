@@ -104,8 +104,8 @@ hardware, which is why every number here is committed rather than remembered.
   Mac unusable for the editor and browser its developer is running while the agent works;
   the GB10 and a Mac kept only to serve are headless, and the rule does not reach them.
   A Mac's role decides which it is: the same machine may switch between node and desk.
-  localcode applies its own levers on a node and reverts them once when it becomes a
-  desk; setting up the rest of a desk is not this project's.
+  Setting up a Mac for its role, a node's macOS settings and GPU limit included, is the
+  owner's mac-iac and not this project's; localcode launches on what is there.
 - **The job is to find which constraint binds, not to assume one.** Memory, ingest time,
   quality, and whatever else emerges are candidates, and which one binds depends on the
   envelope — model, quant, context, and the machine. A constraint asserted in advance is

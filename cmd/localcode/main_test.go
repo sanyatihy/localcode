@@ -945,32 +945,11 @@ func TestARemoteEndpointIsServedOnThisMachinesLoopback(t *testing.T) {
 	}
 }
 
-// On the node the server belongs to launchd, and a second one started from here would bind
-// nothing and load the weights for nothing. `serve` creates the switch the daemon is gated
-// on (0061) and waits for that server instead.
-func TestServeCreatesTheSwitchWhereTheDaemonHoldsTheServer(t *testing.T) {
+// Where the endpoint is this machine's, `serve` runs scripts/serve.sh in the foreground: no
+// daemon holds the server, so nothing else would start it.
+func TestServeRunsTheServeScriptWhereTheEndpointIsThisMachines(t *testing.T) {
 	root := fakeCheckout(t)
 	marker := markedScripts(t, root)
-	old := serveDaemonLoaded
-	serveDaemonLoaded = func() bool { return true }
-	t.Cleanup(func() { serveDaemonLoaded = old })
-
-	if code, err := serveServer(root, healthy(t, http.StatusOK), "config/node.env", false); err != nil || code != 0 {
-		t.Fatalf("serve: code %d err %v", code, err)
-	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("a machine whose daemon serves must not start a second server here")
-	}
-	path, err := serveSwitch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("the switch the daemon is gated on was not created: %v", err)
-	}
-
-	// Everywhere else the server is this machine's own, started in the foreground.
-	serveDaemonLoaded = func() bool { return false }
 	if code, err := serveServer(root, healthy(t, http.StatusOK), "config/agent.env", false); err != nil || code != 0 {
 		t.Fatalf("serve: code %d err %v", code, err)
 	}
@@ -980,6 +959,26 @@ func TestServeCreatesTheSwitchWhereTheDaemonHoldsTheServer(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "serve.sh") {
 		t.Errorf("serve.sh must have run: %s", got)
+	}
+}
+
+// `start` on this machine's endpoint starts the checkout's serve.sh in the background itself,
+// with no switch or daemon to defer to. The stub exits, so the start reports a server that
+// died rather than one ready.
+func TestStartRunsTheServeScriptWhereTheEndpointIsThisMachines(t *testing.T) {
+	root := fakeCheckout(t)
+	marker := markedScripts(t, root)
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close() // a loopback port nothing answers on, whatever this machine itself serves
+
+	code, err := startServer(root, url, "config/agent.env", false)
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "exited before it was ready") {
+		t.Fatalf("start: code %d err %v", code, err)
+	}
+	got, err := os.ReadFile(marker)
+	if err != nil || !strings.Contains(string(got), "serve.sh") {
+		t.Fatalf("serve.sh must have run: %q %v", got, err)
 	}
 }
 
@@ -1003,7 +1002,7 @@ func TestStopAndServeDriveTheNodeOverSSHOrRefuseByName(t *testing.T) {
 		"stop":  func() (int, error) { return stopServer(root, remote) },
 		"start": func() (int, error) { return startServer(root, remote, "config/node.env", false) },
 	}
-	reachable, down := serverReachable, serveDaemonLoaded
+	reachable := serverReachable
 	// Down until the other machine has been told to start it.
 	serverReachable = func(string) error {
 		if _, err := os.Stat(argv); err != nil {
@@ -1011,8 +1010,7 @@ func TestStopAndServeDriveTheNodeOverSSHOrRefuseByName(t *testing.T) {
 		}
 		return nil
 	}
-	serveDaemonLoaded = func() bool { return false }
-	t.Cleanup(func() { serverReachable, serveDaemonLoaded = reachable, down })
+	t.Cleanup(func() { serverReachable = reachable })
 
 	_, path, err := resolveSSHDest()
 	if err != nil {
@@ -1064,9 +1062,9 @@ func TestStopAndServeDriveTheNodeOverSSHOrRefuseByName(t *testing.T) {
 }
 
 // Three ways the remote route could report something that did not happen (0061, review): a
-// destination ssh reads as an option exits 0 having stopped nothing, a `-config` the daemon
-// cannot honour would be answered "server ready", and a hint to `make serve` on a switched
-// node starts a second server the switch knows nothing about.
+// destination ssh reads as an option exits 0 having stopped nothing, a `-config` the other
+// machine cannot honour would be answered "server ready", and a model that is up but out of
+// reach would read as one that is down.
 func TestTheRemoteRouteRefusesWhatItCannotCarryOut(t *testing.T) {
 	root := fakeCheckout(t)
 	dir := t.TempDir()
@@ -1103,7 +1101,7 @@ func TestTheRemoteRouteRefusesWhatItCannotCarryOut(t *testing.T) {
 	write("server@mac.local")
 	code, err := serveServer(root, remote, "config/variant.env", true)
 	if err == nil || code != 2 || !strings.Contains(err.Error(), "config/variant.env") {
-		t.Errorf("a -config the daemon cannot honour must be refused by name: code %d err %v", code, err)
+		t.Errorf("a -config the other machine cannot honour must be refused by name: code %d err %v", code, err)
 	}
 	if _, statErr := os.Stat(argv); statErr == nil {
 		t.Error("neither refusal may reach ssh")

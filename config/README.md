@@ -43,11 +43,11 @@ only ever disagree with it.
   needs before it may start, and the context ceiling each desk profile caps a run at. Read by
   `cmd/eval` and `cmd/tier2`, which refuse below it. Nothing in Go carries one of these
   numbers. The code reads `min_headroom_gb`, `desk_profiles[].name` and
-  `desk_profiles[].ceiling_tokens`; `reserve_gb` is read by `scripts/gpuraise.sh` and
-  `scripts/rungs.sh`, and not by anything in Go; `machine`, `note` and `why` are prose, since JSON
-  has no comments.
+  `desk_profiles[].ceiling_tokens`; `reserve_gb` is read by `scripts/rungs.sh`, and not by
+  anything in Go; `machine`, `note` and `why` are prose, since JSON has no comments.
 - [`machine-m5max-36gb.json`](machine-m5max-36gb.json) — the dedicated node's limits (0056),
-  every one of them read on the node: the idle reading the reserve is derived from, the
+  every one of them read on the node: the idle reading the reserve is derived from, kept as
+  the record of that derivation, the
   headroom floor, a `headless` profile whose ceiling is the top rung of its own ladder, and a
   `shared` one for the node logged in, whose ceiling is what Qwen4 fills there.
 - [`profiles/qwen3.8.json`](profiles/qwen3.8.json) — the *model's* properties, not the

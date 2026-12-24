@@ -5,8 +5,7 @@
 # pins this runtime is the version this prints, and a row that does not carry it is not a
 # reading of anything.
 #
-# Every step checks before it acts, as scripts/node/bootstrap.sh does, so a second run
-# changes nothing and says so. An installed Splash is never upgraded here: a version that
+# Every step checks before it acts, so a second run changes nothing and says so. An installed Splash is never upgraded here: a version that
 # moves between runs is a confound, and moving it is a decision with its own rows.
 set -euo pipefail
 
@@ -16,7 +15,7 @@ BREW="${BREW:-/opt/homebrew/bin/brew}"
 FORMULA="${FORMULA:-incoai/tap/splash}"
 
 [ -x "$BREW" ] || {
-  echo "splash setup: no Homebrew at $BREW — run scripts/node/bootstrap.sh first" >&2
+  echo "splash setup: no Homebrew at $BREW — install it first" >&2
   exit 2; }
 # A non-login shell over SSH has no brew prefix on PATH, and `splash` below is resolved
 # through it.

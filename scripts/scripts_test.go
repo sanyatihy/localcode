@@ -8,115 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
-
-// stubPATH writes a `sysctl` reporting totalBytes of memory and a GPU cap of capMB, and a
-// `sudo` that records its arguments instead of running them. Both are shelled out to by
-// name, and the scripts root runs reset PATH to the system's, so the seam is a directory
-// LOCALCODE_TEST_PATH puts first, which those scripts honour only when not run as root. It
-// returns that directory and the file `sudo` would have written to, which stays absent when
-// it was never called.
-func stubPATH(t *testing.T, totalBytes, capMB string) (stubs, sudoLog string) {
-	t.Helper()
-	dir := t.TempDir()
-	sudoLog = filepath.Join(dir, "sudo.log")
-	write := func(name, body string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("sysctl", "#!/bin/sh\ncase \"$*\" in\n"+
-		"*hw.memsize*) echo "+totalBytes+" ;;\n"+
-		"*iogpu.wired_limit_mb*) echo "+capMB+" ;;\n"+
-		"*) exit 1 ;;\nesac\n")
-	write("sudo", "#!/bin/sh\necho \"$@\" >> \""+sudoLog+"\"\n")
-	return dir, sudoLog
-}
-
-// gpuraise runs the script with those stubs and returns its exit code and its output.
-func gpuraise(t *testing.T, totalBytes, capMB string, args ...string) (int, string, string) {
-	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("iogpu.wired_limit_mb is a macOS sysctl, and the script refuses elsewhere")
-	}
-	script, err := filepath.Abs("gpuraise.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path, sudoLog := stubPATH(t, totalBytes, capMB)
-	cmd := exec.Command(script, args...)
-	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+path)
-	out, err := cmd.CombinedOutput()
-	if err != nil && cmd.ProcessState == nil {
-		t.Fatalf("running %s: %v", script, err)
-	}
-	return cmd.ProcessState.ExitCode(), string(out), sudoLog
-}
-
-func TestGpuraiseRepeatedRaiseIsANoOp(t *testing.T) {
-	// 32 GiB installed, 16,384 MiB already capped, and the same value asked for again: the
-	// state the node is in whenever scripts/node/cap.sh runs a second time — a reinstall, or
-	// a bootstrap after the boot-time cap has already been applied.
-	code, out, sudoLog := gpuraise(t, "34359738368", "16384", "16384")
-	if code != 0 {
-		t.Errorf("exit %d, want 0: %s", code, out)
-	}
-	if !strings.Contains(out, "already set") {
-		t.Errorf("output does not say the cap was already there: %s", out)
-	}
-	if _, err := os.Stat(sudoLog); !os.IsNotExist(err) {
-		log, _ := os.ReadFile(sudoLog)
-		t.Errorf("a no-op shelled out to sudo: %s", log)
-	}
-}
-
-func TestGpuraiseDifferentValueOverASetCapIsRefused(t *testing.T) {
-	// The refusal the no-op must not have widened: with a cap set by hand the kernel's own
-	// derivation is no longer readable, so a raise to another value cannot be checked.
-	code, out, sudoLog := gpuraise(t, "34359738368", "16384", "20480")
-	if code != 2 {
-		t.Errorf("exit %d, want 2: %s", code, out)
-	}
-	if _, err := os.Stat(sudoLog); !os.IsNotExist(err) {
-		t.Error("a refused raise shelled out to sudo")
-	}
-}
-
-// A cap that cannot be read is a cap no raise can be checked against. The script is run from
-// a copy with no gpulimit.sh beside it, which is what an incomplete install leaves root.
-func TestGpuraiseRefusesWhenTheCapCannotBeRead(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("iogpu.wired_limit_mb is a macOS sysctl, and the script refuses elsewhere")
-	}
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"gpuraise.sh", "lib.sh"} {
-		body, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "scripts", name), body, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	path, sudoLog := stubPATH(t, "38654705664", "0")
-	cmd := exec.Command(filepath.Join(dir, "scripts", "gpuraise.sh"), "30720")
-	cmd.Env = append(os.Environ(), "LOCALCODE_TEST_PATH="+path, "RESERVE_GB=6")
-	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "could not be read") {
-		t.Errorf("a raise over an unreadable cap was not refused: %v\n%s", err, out)
-	}
-	if _, err := os.Stat(sudoLog); !os.IsNotExist(err) {
-		t.Error("it shelled out to sudo with nothing to check the raise against")
-	}
-}
 
 // serveConfig writes a config with the fields serve.sh requires, plus whatever a case adds.
 func serveConfig(t *testing.T, dir, extra string) string {
@@ -182,10 +78,9 @@ func TestServeOptionalFlagsFollowTheConfig(t *testing.T) {
 }
 
 func TestServeHostFromTheEnvironmentWinsOverTheConfig(t *testing.T) {
-	// 0053's override, which the node's serving daemon is the first thing to use: the
-	// committed config keeps loopback and the environment is where a machine says it serves
-	// the network. The banner is read as well as the arguments, because a run's only record
-	// of what was bound is that line.
+	// 0053's override: the committed config keeps loopback and the environment is where a
+	// machine says it serves the network. The banner is read as well as the arguments,
+	// because a run's only record of what was bound is that line.
 	out := serve(t, "", "HOST=0.0.0.0")
 	if !strings.Contains(out, "--host 0.0.0.0") {
 		t.Errorf("the server was not given the environment's host: %s", out)
@@ -358,9 +253,7 @@ func TestLadderFillsEverySlotAtOnceAndOneFailureFailsTheRung(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"CELLS=4096:q8_0", "BASE="+serveConfig(t, dir, ""), "OUT="+out,
 		"ENDPOINT="+srv.URL, "SERVER_BIN="+stubBin, "PROC="+proc,
-		// The node's serving daemon is not this machine's business: naming one that is
-		// loaded nowhere keeps stop_server off launchctl.
-		"SERVE_DAEMON=com.localcode.absent", "CONDITION=unattended", "HEALTH_GRACE=60")
+		"CONDITION=unattended", "HEALTH_GRACE=60")
 	if got, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("ladder.sh: %v\n%s", err, got)
 	}
@@ -439,136 +332,29 @@ func TestLadderFillsEverySlotAtOnceAndOneFailureFailsTheRung(t *testing.T) {
 	}
 }
 
-// The wrapper the daemon runs, which is what makes a stopped node stay stopped: launchd
-// launches this job at load whatever the switch says, so the switch has to decide here.
-func TestTheNodesServeWrapperServesOnlyWithTheSwitch(t *testing.T) {
-	dir := t.TempDir()
-	stub := filepath.Join(dir, "stub-server")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
+// A RESERVE_GB override goes into rungs.sh's arithmetic like the machine file's value, so it
+// is held to the same whole number from 0 to 1024 and comes back in plain decimal: no leading
+// zero for bash to read as octal, and nothing it would evaluate.
+func TestReserveOverrideIsABoundedPlainDecimal(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	reserve := func(value string) (string, error) {
+		cmd := exec.Command("bash", "-c", "set -euo pipefail; . ./lib.sh; reserve_gb")
+		cmd.Env = append(os.Environ(), "RESERVE_GB="+value)
+		out, err := cmd.Output()
+		return string(out), err
 	}
-	script, err := filepath.Abs(filepath.Join("node", "serve.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	switchPath := filepath.Join(dir, "serve.on")
-	run := func() string {
-		t.Helper()
-		cmd := exec.Command(script)
-		cmd.Env = append(os.Environ(), "SERVER_BIN="+stub, "SERVE_SWITCH="+switchPath,
-			"SERVE_OVERRIDES="+filepath.Join(dir, "serve.env"), "SERVING="+filepath.Join(dir, "serving.env"))
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("node/serve.sh: %v: %s", err, out)
-		}
-		return string(out)
-	}
-
-	if out := run(); !strings.Contains(out, switchPath) || strings.Contains(out, "serving config/node.env") {
-		t.Errorf("with no switch the wrapper must start nothing and say why: %s", out)
-	}
-	if err := os.WriteFile(switchPath, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out := run(); !strings.Contains(out, "serving config/node.env") {
-		t.Errorf("with the switch there the node must serve its own config: %s", out)
-	}
-
-	// A machine's own settings are applied over the committed config, from a file in its
-	// home, and what is served is one merged file the banner names.
-	if err := os.WriteFile(filepath.Join(dir, "serve.env"), []byte("CTX_SIZE=\"65536\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := run()
-	if !strings.Contains(out, "ctx=65536") || !strings.Contains(out, "serving "+filepath.Join(dir, "serving.env")) {
-		t.Errorf("an override must be served and the merged file named: %s", out)
-	}
-	merged, err := os.ReadFile(filepath.Join(dir, "serving.env"))
-	if err != nil || !strings.Contains(string(merged), "MODEL_HF=") || !strings.Contains(string(merged), "CTX_SIZE=\"65536\"") {
-		t.Errorf("the merged file must carry the config and the override: %v %s", err, merged)
-	}
-}
-
-// Stopping the node's server is the switch's job wherever the installed plist is gated on
-// it, because that route needs no root and the bootout does. The bootout stays for a node
-// whose plist predates the switch, and a failed one is still a stop that did not happen.
-func TestStopServerTakesTheSwitchRouteAndKeepsTheBootoutForAnOlderPlist(t *testing.T) {
-	for _, c := range []struct {
-		name        string
-		switched    bool
-		bootoutCode string
-		wantCode    int
-		wantSwitch  bool
-		wantBootout bool
-	}{
-		{"a switched daemon is stopped by the file", true, "0", 0, false, false},
-		{"a plist that predates the switch is booted out", false, "0", 0, true, true},
-		{"a bootout that fails is not a stop", false, "1", 1, true, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			bootoutLog := filepath.Join(dir, "bootout.log")
-			stub := "#!/bin/sh\ncase \"$1\" in\n" +
-				"print) exit 0 ;;\n" +
-				"bootout) echo \"$@\" >> \"" + bootoutLog + "\"; exit " + c.bootoutCode + " ;;\n" +
-				"esac\nexit 1\n"
-			if err := os.WriteFile(filepath.Join(dir, "launchctl"), []byte(stub), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			switchPath := filepath.Join(dir, "serve.on")
-			if err := os.WriteFile(switchPath, nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			plist := filepath.Join(dir, "com.localcode.serve.plist")
-			body := "<key>SuccessfulExit</key>"
-			if c.switched {
-				body = "<key>" + switchPath + "</key>"
-			}
-			if err := os.WriteFile(plist, []byte(body), 0o644); err != nil {
-				t.Fatal(err)
-			}
-
-			cmd := exec.Command("bash", "-c", ". ./lib.sh; stop_server")
-			cmd.Env = append(os.Environ(),
-				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				// Wrong on purpose, as root's HOME makes it under sudo: the switch that is
-				// removed has to be the one the installed plist names.
-				"SERVE_SWITCH="+filepath.Join(dir, "roots-home", "serve.on"), "SERVE_PLIST="+plist,
-				// Inherited, this would be evaluated: a test run from a measurement shell
-				// must not stop that shell's server.
-				"STOP_CMD=",
-				// A name nothing on the machine running this answers to: what is under test
-				// is which route was taken, and nothing here may kill a real server.
-				"PROC=localcode-stop-test-no-such-process")
-			out, err := cmd.CombinedOutput()
-			if err != nil && cmd.ProcessState == nil {
-				t.Fatalf("stop_server: %v", err)
-			}
-			if got := cmd.ProcessState.ExitCode(); got != c.wantCode {
-				t.Errorf("exit %d, want %d: %s", got, c.wantCode, out)
-			}
-			if _, err := os.Stat(switchPath); (err == nil) != c.wantSwitch {
-				t.Errorf("switch present = %v, want %v: %s", err == nil, c.wantSwitch, out)
-			}
-			if _, err := os.Stat(bootoutLog); (err == nil) != c.wantBootout {
-				t.Errorf("bootout ran = %v, want %v: %s", err == nil, c.wantBootout, out)
-			}
-		})
-	}
-}
-
-// launchd runs the cap daemon as root with no HOME at all, and every script here sources
-// lib.sh under `set -u`. A default that read $HOME bare ended cap.sh before it capped anything
-// and left the first node uncapped after a reboot (0061).
-func TestLibSourcesWithNoHome(t *testing.T) {
-	cmd := exec.Command("bash", "-c", "set -euo pipefail; . ./lib.sh")
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "HOME=") {
-			cmd.Env = append(cmd.Env, kv)
+	for value, want := range map[string]string{"6": "6", "0006": "6", "0010": "10", "0": "0", "000": "0", "1024": "1024"} {
+		if got, err := reserve(value); err != nil || got != want {
+			t.Errorf("RESERVE_GB=%s gave %q (%v), want %s", value, got, err, want)
 		}
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("lib.sh must source under set -u with HOME unset: %v: %s", err, out)
+	for _, value := range []string{"1025", "99999999999999999999", "6a", "-1", " 6", "6.5", "PPID[$(touch " + marker + ")]"} {
+		if got, err := reserve(value); err == nil {
+			t.Errorf("RESERVE_GB=%q was taken as %q", value, got)
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a RESERVE_GB ran a command")
 	}
 }
 

@@ -1,9 +1,9 @@
 ---
 id: 0077
 title: localcode sets up no machine: mac-iac sets up the node, and localcode launches on it
-status: Draft
+status: Submitted
 created: 2026-12-23
-submitted:
+submitted: 2026-12-24
 needs:
 ---
 
@@ -42,12 +42,14 @@ Files: `scripts/node/`, `scripts/gpuraise.sh`, `scripts/install_test.go`, `scrip
 
 ## Tasks
 
-- [ ] `scripts/node/`, `scripts/gpuraise.sh` and `scripts/install_test.go` are gone, and the
+- [x] `scripts/node/`, `scripts/gpuraise.sh` and `scripts/install_test.go` are gone, and the
       launcher and `scripts/lib.sh` start and stop the server with no daemon switch, covered by
       their tests
-- [ ] README, TECH and `scripts/README.md` say mac-iac sets up a node and localcode launches on
+- [x] README, TECH and `scripts/README.md` say mac-iac sets up a node and localcode launches on
       it, with the command that removes a leftover localcode daemon
-- [ ] The node's `com.localcode.gpucap` is removed, and after a restart its GPU limit is still
+- [x] Review: VISION says setting up a node is mac-iac's, and TECH names the config the node
+      serves
+- [x] The node's `com.localcode.gpucap` is removed, and after a restart its GPU limit is still
       30,720 MiB from mac-iac's daemon and `localcode start` serves
 
 ## Log
