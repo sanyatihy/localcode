@@ -753,6 +753,42 @@ var sandboxExec = "/usr/bin/sandbox-exec"
 // already has what that file set.
 var credentialRoots = []string{".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains", ".zshrc"}
 
+// containerSockets are where a container runtime's socket lives, relative to the home
+// directory: Docker Desktop, Colima, OrbStack, Rancher Desktop, and Docker Desktop's own
+// container. A session that reaches one runs a container the sandbox does not hold, with
+// whatever it mounts: measured on the node, a sandboxed harness's `docker ps` and a raw
+// request to the socket both answered.
+var containerSockets = []string{".docker", ".colima", ".orbstack", ".rd", "Library/Containers/com.docker.docker"}
+
+// deniedSockets are the unix sockets a session may not connect to: the container runtimes',
+// the one /var/run names for Docker, any DOCKER_HOST names, and the ssh agent's, which signs
+// with a key the session cannot read and so would push without it. Resolved where they
+// exist, for the reason every path in the profile is.
+func deniedSockets(home, agent, dockerHost string) []string {
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	paths := make([]string, 0, len(containerSockets)+3)
+	for _, r := range containerSockets {
+		paths = append(paths, filepath.Join(home, filepath.FromSlash(r)))
+	}
+	paths = append(paths, "/private/var/run/docker.sock")
+	if p, ok := strings.CutPrefix(dockerHost, "unix://"); ok && p != "" {
+		paths = append(paths, p)
+	}
+	if agent != "" {
+		paths = append(paths, agent)
+	}
+	out := make([]string, 0, len(paths)+1)
+	for _, p := range paths {
+		out = append(out, p)
+		if target, err := filepath.EvalSymlinks(p); err == nil && target != p {
+			out = append(out, target)
+		}
+	}
+	return out
+}
+
 // deniedRead resolves the credential roots against home. Home is resolved once and the
 // roots built from it, rather than each root resolved in turn: a root this machine has not
 // created yet still has to be denied for the day it is. One that is a link is denied where
@@ -851,6 +887,14 @@ func writeSandboxProfile(state, cwd string, net bool, agentState []string) (stri
 		b.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")
 		b.WriteString("(allow network* (remote unix-socket))\n")
 	}
+
+	// No socket that acts outside the sandbox on the session's behalf, whether or not the
+	// network is open: after the network rules, since -offline admits every unix socket.
+	b.WriteString("(deny network-outbound\n")
+	for _, p := range deniedSockets(home, os.Getenv("SSH_AUTH_SOCK"), os.Getenv("DOCKER_HOST")) {
+		fmt.Fprintf(&b, "  (remote unix-socket (subpath %s))\n", sbplString(p))
+	}
+	b.WriteString("  (remote unix-socket (path-regex #\"^/private/tmp/com\\.apple\\.launchd\\.[^/]+/Listeners$\")))\n")
 
 	// Last, so no writable root above them and no line of the writable file reopens them:
 	// the wrappers, and this binary they are links to, are what stands between a session and

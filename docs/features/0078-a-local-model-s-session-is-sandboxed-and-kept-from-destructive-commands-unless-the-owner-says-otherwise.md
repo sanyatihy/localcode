@@ -58,7 +58,7 @@ Files: `cmd/localcode`, `internal/harness`, `harness/README.md`, `README.md`, `d
 - [x] Claude Code opens in accept-edits mode when the owner names no permission mode
 - [x] Each listed command is refused in Claude Code, Pi and Codex on the node, and an unlisted
       form of the same command runs
-- [ ] A sandboxed harness on the node can neither reach Docker's socket nor push through the
+- [x] A sandboxed harness on the node can neither reach Docker's socket nor push through the
       keychain, or TECH records which it can and why that stays
 - [ ] README and TECH describe the defaults, the list and the ways out
 

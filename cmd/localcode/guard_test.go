@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,5 +166,91 @@ func TestSandboxRefusesAWriteToTheWrappers(t *testing.T) {
 	}
 	if err := exec.Command("/usr/bin/sandbox-exec", "-f", profile, "/bin/sh", "-c", "echo x > "+filepath.Join(cwd, "f")).Run(); err != nil {
 		t.Errorf("the project is not writable under the same profile: %v", err)
+	}
+}
+
+func TestTheContainerRuntimesAndTheSSHAgentAreDeniedTheirSockets(t *testing.T) {
+	home := t.TempDir()
+	got := deniedSockets(home, "/private/tmp/agent.sock", "unix:///private/tmp/docker.sock")
+	resolved, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{filepath.Join(resolved, ".docker"), filepath.Join(resolved, ".colima"),
+		"/private/var/run/docker.sock", "/private/tmp/docker.sock", "/private/tmp/agent.sock"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s is not denied: %q", want, got)
+		}
+	}
+	if got := deniedSockets(home, "", "tcp://127.0.0.1:2375"); slices.ContainsFunc(got, func(p string) bool {
+		return strings.Contains(p, "2375") || p == ""
+	}) {
+		t.Errorf("a TCP DOCKER_HOST or an absent agent became a socket rule: %q", got)
+	}
+}
+
+// listen serves a unix socket that greets whoever connects.
+func listen(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Write([]byte("hello\n"))
+			_ = c.Close()
+		}
+	}()
+}
+
+// The boundary itself: Docker's socket and the agent's are refused under either network
+// setting, -offline included, which otherwise admits every unix socket, and a socket of
+// the project's own still answers.
+func TestSandboxRefusesTheDockerAndAgentSockets(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
+		t.Skip("no sandbox-exec on this platform")
+	}
+	// Short, because a socket's path may not pass 104 bytes and a test's temporary
+	// directory on macOS nearly does alone.
+	home, err := os.MkdirTemp("/tmp", "lc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	docker := filepath.Join(home, ".docker", "run", "docker.sock")
+	agent := filepath.Join(home, "agent", "Listeners")
+	own := filepath.Join(home, "repo", "own.sock")
+	for _, p := range []string{docker, agent, own} {
+		listen(t, p)
+	}
+	t.Setenv("SSH_AUTH_SOCK", agent)
+	cwd := filepath.Join(home, "repo")
+	for _, network := range []bool{true, false} {
+		profile, err := writeSandboxProfile(t.TempDir(), cwd, network, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		greet := func(sock string) string {
+			out, _ := exec.Command("/usr/bin/sandbox-exec", "-f", profile, "/usr/bin/nc", "-U", sock).CombinedOutput()
+			return string(out)
+		}
+		for _, sock := range []string{docker, agent} {
+			if got := greet(sock); strings.Contains(got, "hello") {
+				t.Errorf("network %v: %s answered inside the sandbox", network, sock)
+			}
+		}
+		if got := greet(own); !strings.Contains(got, "hello") {
+			t.Errorf("network %v: the project's own socket did not answer: %q", network, got)
+		}
 	}
 }

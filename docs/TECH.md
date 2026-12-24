@@ -2610,6 +2610,23 @@ a cost of it: a key it can read is a key it can copy into the working tree. What
 is held back before any harness starts, confined or not
 ([above](#localcode-opens-a-harness-and-runs-none)).
 
+**No socket that acts outside the sandbox answers it.** On the node, 2026-12-24, a sandboxed
+harness's `docker ps` and a raw `_ping` to `~/.docker/run/docker.sock` and `/var/run/docker.sock`
+both answered, and Docker runs a container the sandbox does not hold, with whatever it mounts.
+The profile denies connecting to a unix socket under `~/.docker`, `~/.colima`, `~/.orbstack`,
+`~/.rd` and Docker Desktop's container, to `/var/run/docker.sock`, to a `unix://` `DOCKER_HOST`,
+and to `SSH_AUTH_SOCK` and launchd's agent sockets, since an agent signs with a key the session
+cannot read. The rule comes after the network rules, so `-offline`'s allowance for unix sockets
+does not reopen them. Every Docker command in a sandboxed session fails with `permission denied
+while trying to connect to the docker API`, `docker ps`, builds and Testcontainers included;
+`-unconfined` is the way to them. All three harnesses were refused it, and `-offline` too.
+
+**The keychain was already closed, by the read rule.** `security dump-keychain` lists 24 items
+of the node's login keychain outside the sandbox and none inside it, because the file under
+`~/Library/Keychains` cannot be opened, and `git credential-osxkeychain` reads that file. Nothing
+more is denied for it. Over ssh a test credential cannot be stored (`-25308`, interaction not
+allowed), so the check reads what is there rather than a planted one.
+
 **The network is loopback-only**, so a repository's source cannot leave the machine and
 `curl | sh` fetches nothing — VISION's offline property enforced rather than configured.
 `-net` lifts it for one session and widens reachability, never the filesystem.

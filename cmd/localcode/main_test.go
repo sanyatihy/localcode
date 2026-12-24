@@ -903,7 +903,7 @@ func TestTheProfileAdmitsLoopbackAndNamesNoHost(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(line, "localhost") && !strings.Contains(line, "unix-socket") &&
-			line != "(deny network*)" {
+			line != "(deny network*)" && line != "(deny network-outbound" {
 			t.Errorf("a network rule naming anything else is refused by seatbelt: %s", line)
 		}
 	}
