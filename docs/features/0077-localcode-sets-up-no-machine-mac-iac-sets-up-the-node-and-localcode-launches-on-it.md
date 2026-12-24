@@ -1,9 +1,9 @@
 ---
 id: 0077
 title: localcode sets up no machine: mac-iac sets up the node, and localcode launches on it
-status: Draft
+status: Submitted
 created: 2026-12-23
-submitted:
+submitted: 2026-12-24
 needs:
 ---
 
