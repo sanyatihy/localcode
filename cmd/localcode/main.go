@@ -55,8 +55,8 @@ usage:
   localcode --help
 
 flags, before the command:
-  -sandbox           confine a harness: writes to this project, network to loopback
-  -net               let a sandboxed harness reach the network
+  -unconfined        run a harness outside the sandbox it otherwise runs in
+  -offline           close the sandbox's network to all but loopback
   -no-search         give a harness no web search; it otherwise uses Exa, a third party
   -config file       the serving config to start (default SERVE_CONFIG in
                      ~/.config/localcode/localcode.env, else config/agent.env)
@@ -75,8 +75,8 @@ type opts struct {
 	// configGiven is whether -config was typed, and not filled in by the machine's default.
 	configGiven bool
 	noServe     bool
-	net         bool
-	sandbox     bool
+	unconfined  bool
+	offline     bool
 	noSearch    bool
 }
 
@@ -97,8 +97,8 @@ func run(argv []string) (int, error) {
 	fs.StringVar(&o.checkout, "checkout", "", "the localcode checkout to read configuration from")
 	endpoint := fs.String("endpoint", "", "the server to use")
 	config := fs.String("config", "", "the serving config to start")
-	fs.BoolVar(&o.sandbox, "sandbox", false, "confine a harness's writes and network")
-	fs.BoolVar(&o.net, "net", false, "let a sandboxed harness reach the network")
+	fs.BoolVar(&o.unconfined, "unconfined", false, "run a harness outside the sandbox")
+	fs.BoolVar(&o.offline, "offline", false, "close the sandbox's network to all but loopback")
 	fs.BoolVar(&o.noSearch, "no-search", false, "give a harness no web search")
 	fs.BoolVar(&o.noServe, "no-serve", false, "refuse if no server is running")
 	version := fs.Bool("version", false, "print which build this is, and exit")
@@ -159,10 +159,14 @@ func run(argv []string) (int, error) {
 	}
 }
 
-// retiredFlags and retiredCommands belonged to the sessions localcode ran itself until 0072.
-// They are named rather than left to `flag provided but not defined`, because each was
-// typed for a reason the harness now answers.
+// retiredFlags and retiredCommands belonged to the sessions localcode ran itself until 0072,
+// and -sandbox and -net to the opt-in sandbox 0078 made the default. They are named rather
+// than left to `flag provided but not defined`, because each was typed for a reason
+// something else now answers. -sandbox is refused rather than accepted as a no-op: alone it
+// closed the network, which the default no longer does.
 var retiredFlags = map[string]string{
+	"sandbox":         "a harness is sandboxed by default: `-offline` also closes its network, and `-unconfined` runs it outside",
+	"net":             "a sandboxed harness has the network by default: `-offline` closes it",
 	"continue":        "the harness keeps its own sessions: `localcode <harness> --continue`, in its own spelling",
 	"resume":          "the harness keeps its own sessions: pass its own option after its name",
 	"fork":            "the harness keeps its own sessions: pass its own option after its name",
@@ -834,10 +838,9 @@ func writeSandboxProfile(state, cwd string, net bool, agentState []string) (stri
 		fmt.Fprintf(&b, "(allow file-write* (regex #\"%s\"))\n", siblings)
 	}
 
-	// Loopback reaches the model and nothing else reaches anywhere. It is what makes the
-	// repository's source unable to leave the machine, and it is VISION's offline property
-	// enforced rather than configured. -net is for the session that has to install
-	// something, and it says so at startup rather than quietly.
+	// With -offline, loopback reaches the model and nothing else reaches anywhere, so the
+	// repository's source cannot leave the machine. Open by default, because search and
+	// dependency fetches need it and the keys it could carry are not in the environment.
 	if !net {
 		b.WriteString("(deny network*)\n")
 		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
@@ -1025,8 +1028,8 @@ func writableConfigPath() (string, error) {
 }
 
 // extraWritable reads that config and says what it opened. A line reading `/` widens the
-// policy further than -net does and -net is the one that announces itself, so each path
-// this file opens is named on the way past.
+// policy nearly as far as -unconfined does, and -unconfined is the one that announces
+// itself, so each path this file opens is named on the way past.
 //
 // A line covering a credential root is refused instead. Denying the read while allowing
 // the write leaves the deny-list advisory: moving ~/.ssh/id_rsa into the repository needs

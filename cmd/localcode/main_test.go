@@ -502,8 +502,8 @@ func TestExtraWritableReadsTheConfigAndExpandsHome(t *testing.T) {
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("got %v, want %v (comments and blanks dropped, ~ expanded)", got, want)
 	}
-	// A file that widens the policy in silence is the hole nobody is told about, and -net
-	// announces a smaller one.
+	// A file that widens the policy in silence is the hole nobody is told about, and
+	// -unconfined announces a larger one.
 	for _, p := range want {
 		if !strings.Contains(said.String(), p) {
 			t.Fatalf("each path opened must be named: %q", said.String())
@@ -563,7 +563,7 @@ func TestSandboxAllowsLoopbackAndRefusesTheInternet(t *testing.T) {
 	}
 }
 
-func TestNetOpensOutboundForTheSession(t *testing.T) {
+func TestTheNetworkIsOpenUnlessOffline(t *testing.T) {
 	state, cwd := t.TempDir(), t.TempDir()
 	path, err := writeSandboxProfile(state, cwd, true, nil)
 	if err != nil {
@@ -574,11 +574,11 @@ func TestNetOpensOutboundForTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(body), "(deny network*)") {
-		t.Fatalf("-net must lift the network denial:\n%s", body)
+		t.Fatalf("the network is closed without -offline:\n%s", body)
 	}
-	// Writes stay confined either way: -net is about reachability, not about the filesystem.
+	// Writes stay confined either way: -offline is about reachability, not the filesystem.
 	if !strings.Contains(string(body), "(deny file-write*)") {
-		t.Fatalf("-net must not widen writes:\n%s", body)
+		t.Fatalf("an open network widened writes:\n%s", body)
 	}
 }
 

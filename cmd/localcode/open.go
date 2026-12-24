@@ -23,9 +23,18 @@ func openHarness(o opts, name string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	// Before the server: a harness that is not installed should not cost a model load.
+	// Before the server: a harness that is not installed, or a sandbox that cannot be
+	// honoured, should not cost a model load.
 	if _, err := exec.LookPath(name); err != nil {
 		return 2, fmt.Errorf("%s is not on PATH: %w", name, err)
+	}
+	if o.unconfined && o.offline {
+		return 2, errors.New("-offline closes the sandbox's network, and -unconfined runs no sandbox: give one of them")
+	}
+	if !o.unconfined {
+		if _, err := os.Stat(sandboxExec); err != nil {
+			return 2, fmt.Errorf("no %s, so %s cannot be sandboxed: -unconfined runs it without one", sandboxExec, name)
+		}
 	}
 	if !here && o.configGiven {
 		return 2, remoteConfigRefused(o.config)
@@ -38,8 +47,9 @@ func openHarness(o opts, name string, args []string) (int, error) {
 		return 2, err
 	}
 	endpoint := o.endpoint
-	// Only a sandbox needs the model on loopback. Everything else goes to it directly.
-	if !here && o.sandbox {
+	// Only a sandbox without the network needs the model on loopback. Everything else goes
+	// to it directly.
+	if !here && o.offline {
 		proxied, stop, err := serveRemote(o.endpoint)
 		if err != nil {
 			return 2, err
@@ -51,14 +61,14 @@ func openHarness(o opts, name string, args []string) (int, error) {
 		Served: harness.Served{Endpoint: endpoint, Model: model, Context: context},
 		Root:   root,
 		// A sandbox that closes the network closes the search with it.
-		Search:   !o.noSearch && (!o.sandbox || o.net),
-		Confined: o.sandbox,
+		Search:   !o.noSearch && !o.offline,
+		Confined: !o.unconfined,
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return 2, fmt.Errorf("no working directory: %w", err)
 	}
-	if o.sandbox {
+	if s.Confined {
 		s.Briefing = sandboxBriefing(cwd)
 	}
 	h, err := harness.Open(name, s, args)
@@ -69,10 +79,11 @@ func openHarness(o opts, name string, args []string) (int, error) {
 		fmt.Fprintf(os.Stderr, "not given to %s: %d variable(s) that look like keys. Name one in %s to pass it\n",
 			name, n, harness.PassFile())
 	}
-	if o.sandbox {
-		if h, err = confine(h, cwd, o.net); err != nil {
-			return 2, err
-		}
+	if o.unconfined {
+		fmt.Fprintf(os.Stderr, "%s runs unconfined: it can write anywhere you can, read your credential "+
+			"directories and run any command\n", name)
+	} else if h, err = confine(h, cwd, !o.offline); err != nil {
+		return 2, err
 	}
 	return runForeground(h)
 }
@@ -93,11 +104,9 @@ func servedContext(endpoint string) (int, string, error) {
 	return p.Settings.NCtx, filepath.Base(p.ModelPath), nil
 }
 
-// confine puts a harness inside the same seatbelt policy a session has always had.
+// confine puts a harness inside the seatbelt policy below, with the network open unless net
+// is false.
 func confine(h harness.Opened, cwd string, net bool) (harness.Opened, error) {
-	if _, err := os.Stat(sandboxExec); err != nil {
-		return h, fmt.Errorf("no %s, so -sandbox cannot be honoured", sandboxExec)
-	}
 	state, err := repoState(cwd)
 	if err != nil {
 		return h, err

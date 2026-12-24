@@ -53,7 +53,7 @@ Files: `cmd/localcode`, `internal/harness`, `harness/README.md`, `README.md`, `d
 
 ## Tasks
 
-- [ ] `localcode <harness>` is sandboxed unless `-unconfined` is given, the network is open
+- [x] `localcode <harness>` is sandboxed unless `-unconfined` is given, the network is open
       unless `-offline` is given, and the launcher's tests cover both ways
 - [ ] Claude Code opens in accept-edits mode when the owner names no permission mode
 - [ ] Each listed command is refused in Claude Code, Pi and Codex on the node, and an unlisted
