@@ -1,9 +1,9 @@
 ---
 id: 0078
 title: A local model's session is sandboxed and kept from destructive commands unless the owner says otherwise
-status: Draft
+status: Submitted
 created: 2026-12-23
-submitted:
+submitted: 2026-12-24
 needs:
 ---
 
