@@ -75,8 +75,10 @@ unset, and that is a decision rather than an omission: see
 2048 logical and 512 physical.
 
 **The dedicated node is a Mac17,6** — Apple M5 Max, 32 GPU cores, 36 GB, macOS 26.5.2 — so
-it has 4 GB more than the laptop and no desk to protect, and it serves `config/node.env`,
-which is `config/agent.env` at 49,152 with the projector off. What the plan first assumed, a
+it has 4 GB more than the laptop and no desk to protect. It served `config/node.env`, which is
+`config/agent.env` at 49,152 with the projector off, until Qwen4: it now serves
+`config/node-qwen4.env`, which its `~/.config/localcode/localcode.env` names as `SERVE_CONFIG`
+([below](#qwen4-on-the-node-logged-in-and-shared)). What the plan first assumed, a
 24 GB M5 Pro that might not carry Q4_K_M at 32,768, is not this machine: it fills 163,840
 with 5.81 GB of cap to spare, and what stops it there is ingest time — see
 [the node's envelope](#the-nodes-envelope-measured-on-the-node). The laptop reaches it
