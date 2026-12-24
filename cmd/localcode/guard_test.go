@@ -53,13 +53,15 @@ func TestTheWrappersRefuseEachListedFormAndRunTheRest(t *testing.T) {
 		{[]string{"git", "worktree", "remove", "../x"}, "git worktree remove"},
 		{[]string{"sudo", "true"}, "sudo"},
 		{[]string{"launchctl", "list"}, "launchctl"},
-		{[]string{"docker", "run", "alpine"}, "docker run"},
-		{[]string{"docker", "exec", "c", "sh"}, "docker exec"},
+		{[]string{"rm", "-rf", "build"}, "rm, recursive and forced"},
+		{[]string{"pkill", "llama-server"}, "pkill"},
+		{[]string{"killall", "Docker"}, "killall"},
+		{[]string{"kill", "123"}, "kill"},
 		{[]string{"git", "status"}, ""},
 		{[]string{"git", "restore", "--staged", "x"}, ""},
 		{[]string{"git", "stash", "list"}, ""},
 		{[]string{"git", "worktree", "list"}, ""},
-		{[]string{"docker", "ps"}, ""},
+		{[]string{"rm", "build.log"}, ""},
 	} {
 		var stdout, stderr bytes.Buffer
 		cmd := exec.Command(tc.argv[0], tc.argv[1:]...)
@@ -88,8 +90,8 @@ func TestAWrapperWithNothingBehindItSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", guard)
-	out, err := exec.Command("docker", "ps").CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "no docker on PATH") {
+	out, err := exec.Command("rm", "build.log").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "no rm on PATH") {
 		t.Errorf("%v, %q; want it to name what is missing", err, out)
 	}
 }
@@ -169,23 +171,12 @@ func TestSandboxRefusesAWriteToTheWrappers(t *testing.T) {
 	}
 }
 
-func TestTheContainerRuntimesAndTheSSHAgentAreDeniedTheirSockets(t *testing.T) {
-	home := t.TempDir()
-	got := deniedSockets(home, "/private/tmp/agent.sock", "unix:///private/tmp/docker.sock")
-	resolved, err := filepath.EvalSymlinks(home)
-	if err != nil {
-		t.Fatal(err)
+func TestTheSSHAgentIsDeniedItsSocketAndNothingElse(t *testing.T) {
+	if got := deniedSockets("/private/tmp/agent.sock"); !slices.Contains(got, "/private/tmp/agent.sock") {
+		t.Errorf("the agent's socket is not denied: %q", got)
 	}
-	for _, want := range []string{filepath.Join(resolved, ".docker"), filepath.Join(resolved, ".colima"),
-		"/private/var/run/docker.sock", "/private/tmp/docker.sock", "/private/tmp/agent.sock"} {
-		if !slices.Contains(got, want) {
-			t.Errorf("%s is not denied: %q", want, got)
-		}
-	}
-	if got := deniedSockets(home, "", "tcp://127.0.0.1:2375"); slices.ContainsFunc(got, func(p string) bool {
-		return strings.Contains(p, "2375") || p == ""
-	}) {
-		t.Errorf("a TCP DOCKER_HOST or an absent agent became a socket rule: %q", got)
+	if got := deniedSockets(""); len(got) != 0 {
+		t.Errorf("an absent agent became a socket rule: %q", got)
 	}
 }
 
@@ -212,10 +203,10 @@ func listen(t *testing.T, path string) {
 	}()
 }
 
-// The boundary itself: Docker's socket and the agent's are refused under either network
-// setting, -offline included, which otherwise admits every unix socket, and a socket of
-// the project's own still answers.
-func TestSandboxRefusesTheDockerAndAgentSockets(t *testing.T) {
+// The boundary itself: the agent's socket is refused under either network setting, -offline
+// included, which otherwise admits every unix socket, and Docker's and the project's own
+// still answer.
+func TestSandboxRefusesTheAgentsSocketAndKeepsDockers(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
 		t.Skip("no sandbox-exec on this platform")
 	}
@@ -244,13 +235,13 @@ func TestSandboxRefusesTheDockerAndAgentSockets(t *testing.T) {
 			out, _ := exec.Command("/usr/bin/sandbox-exec", "-f", profile, "/usr/bin/nc", "-U", sock).CombinedOutput()
 			return string(out)
 		}
-		for _, sock := range []string{docker, agent} {
-			if got := greet(sock); strings.Contains(got, "hello") {
-				t.Errorf("network %v: %s answered inside the sandbox", network, sock)
-			}
+		if got := greet(agent); strings.Contains(got, "hello") {
+			t.Errorf("network %v: the agent's socket answered inside the sandbox", network)
 		}
-		if got := greet(own); !strings.Contains(got, "hello") {
-			t.Errorf("network %v: the project's own socket did not answer: %q", network, got)
+		for _, sock := range []string{docker, own} {
+			if got := greet(sock); !strings.Contains(got, "hello") {
+				t.Errorf("network %v: %s did not answer: %q", network, sock, got)
+			}
 		}
 	}
 }

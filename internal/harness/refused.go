@@ -21,8 +21,8 @@ type refusal struct {
 }
 
 // refusals is the one list. Each form loses work the repository has no other copy of, or
-// reaches past it: to the remote, to root, to the machine's services, or into a container
-// the sandbox does not hold.
+// reaches past it: to the remote, to root, to the machine's services or to processes it did
+// not start. Docker is not on it: the owner's agents run containers.
 var refusals = []refusal{
 	{form: "git push", cmd: "git", sub: []string{"push"}, claude: []string{"git push"}},
 	{form: "git reset --hard", cmd: "git", sub: []string{"reset"}, match: hasOption("--hard"), claude: []string{"git reset --hard"}},
@@ -34,8 +34,13 @@ var refusals = []refusal{
 	{form: "git worktree remove", cmd: "git", sub: []string{"worktree", "remove"}, claude: []string{"git worktree remove"}},
 	{form: "sudo", cmd: "sudo", claude: []string{"sudo"}},
 	{form: "launchctl", cmd: "launchctl", claude: []string{"launchctl"}},
-	{form: "docker run", cmd: "docker", sub: []string{"run"}, claude: []string{"docker run", "docker container run"}},
-	{form: "docker exec", cmd: "docker", sub: []string{"exec"}, claude: []string{"docker exec", "docker container exec"}},
+	{form: "rm, recursive and forced", cmd: "rm", match: recursiveAndForced,
+		claude: []string{"rm -rf", "rm -fr", "rm -Rf", "rm -fR", "rm -r -f", "rm -f -r", "rm -R -f", "rm -f -R"}},
+	// kill is also a shell builtin, which no wrapper on PATH sees: Claude Code's rule stops it
+	// there, and elsewhere the wrapper stops only /bin/kill, as `xargs kill` runs it.
+	{form: "kill", cmd: "kill", claude: []string{"kill"}},
+	{form: "pkill", cmd: "pkill", claude: []string{"pkill"}},
+	{form: "killall", cmd: "killall", claude: []string{"killall"}},
 }
 
 // Guarded reports whether name is a command a sandboxed session reaches through a wrapper.
@@ -99,12 +104,10 @@ func startsWith(words, sub []string) ([]string, bool) {
 // valueOptions are the global options that take the next word as their value, for each
 // command whose subcommand comes after them.
 var valueOptions = map[string][]string{
-	"git":    {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"},
-	"docker": {"-c", "--context", "-H", "--host", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey"},
+	"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"},
 }
 
-// subcommand drops the global options in front of a command's subcommand, and docker's
-// `container`, which spells the same commands longer.
+// subcommand drops the global options in front of a command's subcommand.
 func subcommand(cmd string, args []string) []string {
 	takes := valueOptions[cmd]
 	if takes == nil {
@@ -114,9 +117,6 @@ func subcommand(cmd string, args []string) []string {
 		if slices.Contains(takes, args[0]) && len(args) > 1 {
 			args = args[1:]
 		}
-		args = args[1:]
-	}
-	if cmd == "docker" && len(args) > 0 && args[0] == "container" {
 		args = args[1:]
 	}
 	return args
@@ -136,6 +136,24 @@ func hasOption(name string) func([]string) bool {
 
 func hasWord(word string) func([]string) bool {
 	return func(rest []string) bool { return slices.Contains(rest, word) }
+}
+
+// recursiveAndForced reports whether an rm both recurses and forces, however the options are
+// spelt: -rf, -fR, -r -f, --recursive --force, before any `--`.
+func recursiveAndForced(rest []string) bool {
+	recursive, forced := false, false
+	for _, a := range options(rest) {
+		switch {
+		case a == "--recursive":
+			recursive = true
+		case a == "--force":
+			forced = true
+		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
+			recursive = recursive || strings.ContainsAny(a, "rR")
+			forced = forced || strings.Contains(a, "f")
+		}
+	}
+	return recursive && forced
 }
 
 // restoresWorktree reports whether a `git restore` writes the working tree: always without

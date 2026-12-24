@@ -36,10 +36,14 @@ func TestEachListedFormIsRefusedAndAnUnlistedOneIsNot(t *testing.T) {
 		{"sudo ls", "sudo"},
 		{"sudo", "sudo"},
 		{"launchctl list", "launchctl"},
-		{"docker run --rm alpine", "docker run"},
-		{"docker --context remote exec -it c sh", "docker exec"},
-		{"docker container run alpine", "docker run"},
-		{"docker container exec c sh", "docker exec"},
+		{"rm -rf build", "rm, recursive and forced"},
+		{"rm -fR build", "rm, recursive and forced"},
+		{"rm -r -f build", "rm, recursive and forced"},
+		{"rm --recursive --force build", "rm, recursive and forced"},
+		{"/bin/rm -rf build", "rm, recursive and forced"},
+		{"kill 123", "kill"},
+		{"pkill llama-server", "pkill"},
+		{"killall Docker", "killall"},
 
 		{"git status", ""},
 		{"git push-not-a-command", ""},
@@ -59,10 +63,12 @@ func TestEachListedFormIsRefusedAndAnUnlistedOneIsNot(t *testing.T) {
 		{"git stash pop", ""},
 		{"git worktree add ../x", ""},
 		{"git worktree list", ""},
-		{"docker ps", ""},
-		{"docker images", ""},
-		{"docker container ls", ""},
-		{"docker --context run ps", ""},
+		{"rm build.log", ""},
+		{"rm -r build", ""},
+		{"rm -f build.log", ""},
+		{"rm -- -rf", ""},
+		{"docker run --rm alpine", ""},
+		{"docker exec c sh", ""},
 		{"gh pr view", ""},
 		{"", ""},
 	} {
@@ -73,10 +79,10 @@ func TestEachListedFormIsRefusedAndAnUnlistedOneIsNot(t *testing.T) {
 }
 
 func TestOnlyTheListedCommandsAreGuarded(t *testing.T) {
-	if got := GuardedCommands(); !slices.Equal(got, []string{"git", "sudo", "launchctl", "docker"}) {
+	if got := GuardedCommands(); !slices.Equal(got, []string{"git", "sudo", "launchctl", "rm", "kill", "pkill", "killall"}) {
 		t.Errorf("guarded: %q", got)
 	}
-	for _, name := range []string{"gh", "rm", "make", ""} {
+	for _, name := range []string{"gh", "docker", "make", ""} {
 		if Guarded(name) {
 			t.Errorf("%q is guarded", name)
 		}
@@ -88,7 +94,7 @@ func TestOnlyTheListedCommandsAreGuarded(t *testing.T) {
 func TestClaudeIsDeniedTheFormsItsRulesCanSay(t *testing.T) {
 	rules := claudeDenyRules()
 	for _, want := range []string{"Bash(git push)", "Bash(git push *)", "Bash(git reset --hard *)",
-		"Bash(git checkout -- *)", "Bash(sudo *)", "Bash(docker container exec *)"} {
+		"Bash(git checkout -- *)", "Bash(sudo *)", "Bash(rm -rf *)", "Bash(rm -r -f *)", "Bash(pkill *)"} {
 		if !slices.Contains(rules, want) {
 			t.Errorf("no rule %q in %q", want, rules)
 		}

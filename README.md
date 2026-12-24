@@ -154,14 +154,16 @@ server is reused. See [serving measurements](docs/TECH.md#serving) and
 
 **A harness runs sandboxed.** It writes to the project, its named sibling worktrees, temporary
 files, caches and its own state; it cannot read credential directories such as `~/.ssh`, the
-keychain or `~/.zshrc`, or reach Docker's socket or an ssh agent. The network is open;
+keychain or `~/.zshrc`, or reach an ssh agent. Docker stays reachable, because agents run
+containers, and a container mounts what it is told: the sandbox does not hold it. The network is open;
 `-offline` closes it to loopback, which turns search off too. Additional writable paths go in
 `~/.config/localcode/writable`, one per line.
 
 **Destructive commands are refused** inside the sandbox: `git push`, `git reset --hard`,
 `git clean`, `git checkout --`, `git restore` without `--staged`, `git stash drop` and `clear`,
-`git worktree remove`, `sudo`, `launchctl`, and `docker run` and `exec`. Other forms of the same
-commands run. Run a refused one yourself, or open the session with `-unconfined`, which runs the
+`git worktree remove`, `sudo`, `launchctl`, `rm` that is both recursive and forced, and `kill`,
+`pkill` and `killall`. Other forms of the same commands run. `kill` is also built into the shell,
+which Claude Code's own rule stops and the other harnesses' wrapper does not. Run a refused one yourself, or open the session with `-unconfined`, which runs the
 harness as it would run without localcode, held only by its own permissions, and says so.
 See [the sandbox boundary](docs/TECH.md#the-local-model-runs-in-any-repository-sandboxed).
 

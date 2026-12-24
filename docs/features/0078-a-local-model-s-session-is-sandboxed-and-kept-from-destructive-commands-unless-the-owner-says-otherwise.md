@@ -39,15 +39,16 @@ otherwise for that session.
   action; the default mode asks before every edit.
 - **One list of refused commands**, in `internal/harness`: `git push`, `git reset --hard`,
   `git clean`, `git checkout --` and `git restore` without `--staged`, `git stash drop` and
-  `clear`, `git worktree remove`, `sudo`, `launchctl`, and `docker run` and `exec`. Each harness
+  `clear`, `git worktree remove`, `sudo`, `launchctl`, `rm` both recursive and forced, and
+  `kill`, `pkill` and `killall`. Each harness
   gets it as wrapper commands put first on its `PATH` inside the sandbox, which refuse a listed
   form with a message naming it and run the real command otherwise, and Claude Code gets it as its
   own deny rules as well. Rejected: each harness's own rules alone, since Pi has none and Codex
   keeps its rules in the owner's configuration. A wrapper stops a model that types `git`, not
   one that types `/usr/bin/git`; the sandbox is what holds against that.
-- **Two gaps are tested and closed:** whether a sandboxed harness can reach Docker's socket, and
-  whether git can push through the macOS keychain with the keys hidden. Each that it can is
-  denied in the profile, with what that breaks recorded in TECH.
+- **Two gaps are tested:** whether a sandboxed harness can reach Docker's socket, and whether git
+  can push through the macOS keychain with the keys hidden. The keychain is closed. Docker stays
+  open, because agents run containers, and TECH records that a container is outside the sandbox.
 
 Files: `cmd/localcode`, `internal/harness`, `harness/README.md`, `README.md`, `docs/TECH.md`.
 
@@ -60,6 +61,11 @@ Files: `cmd/localcode`, `internal/harness`, `harness/README.md`, `README.md`, `d
       form of the same command runs
 - [x] A sandboxed harness on the node can neither reach Docker's socket nor push through the
       keychain, or TECH records which it can and why that stays
+- [x] Review: Docker stays reachable and leaves the list, and `rm` both recursive and forced,
+      `kill`, `pkill` and `killall` join it
 - [x] README and TECH describe the defaults, the list and the ways out
 
 ## Log
+- 2026-12-24 · The owner's agents must run Docker, so its socket stays open and `docker run` and
+  `exec` leave the list; a container is outside the sandbox, which TECH says. The owner added
+  `rm` both recursive and forced, and `kill`, `pkill` and `killall`, to the list.

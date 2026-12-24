@@ -2607,9 +2607,10 @@ all complete under it.
 **A short list of destructive commands is refused as well, and it is not the boundary.**
 `internal/harness/refused.go` holds it: `git push`, `git reset --hard`, `git clean`,
 `git checkout --`, `git restore` without `--staged` (or with `--worktree`), `git stash drop` and
-`clear`, `git worktree remove`, `sudo`, `launchctl`, and `docker run` and `exec`, `docker
-container run` and `exec` with them. Global options are read past, so `git -C dir push` is
-`git push`. The launcher links its own binary under `git`, `sudo`, `launchctl` and `docker` in
+`clear`, `git worktree remove`, `sudo`, `launchctl`, `rm` both recursive and forced however
+spelt, and `kill`, `pkill` and `killall`. Docker is not on it: the owner's agents run containers.
+Global options are read past, so `git -C dir push` is `git push`. The launcher links its own
+binary under `git`, `sudo`, `launchctl`, `rm`, `kill`, `pkill` and `killall` in
 `~/.local/state/localcode/guard/` and puts that first on the harness's `PATH`; run by one of
 those names it refuses a listed form, naming it and `-unconfined`, and execs the next command
 of that name on `PATH` otherwise. The profile's last rule denies writing that directory and the
@@ -2623,7 +2624,8 @@ keep `PATH` as given. On the node, 2026-12-24, with Claude Code 2.1.352, Pi 1.10
 Code's own rules first and by the wrapper when spelled `sh -c '…'`, and `git status`,
 `git restore --staged`, `git stash list`, `git worktree list` and `docker ps` ran. A model that
 types `/usr/bin/git`, an alias or `zsh -lc` is not stopped by the wrapper; it is still inside
-the sandbox.
+the sandbox. `kill` is also a shell builtin, which no wrapper sees: Claude Code's own rule stops
+it, and in Pi and Codex the wrapper stops only `/bin/kill`, as `xargs kill` runs it.
 
 **The credential roots are denied for reading**, because the working tree is a channel off
 this machine — a human pushes it — and a network the sandbox already closed is not the one
@@ -2638,16 +2640,14 @@ a cost of it: a key it can read is a key it can copy into the working tree. What
 is held back before any harness starts, confined or not
 ([above](#localcode-opens-a-harness-and-runs-none)).
 
-**No socket that acts outside the sandbox answers it.** On the node, 2026-12-24, a sandboxed
-harness's `docker ps` and a raw `_ping` to `~/.docker/run/docker.sock` and `/var/run/docker.sock`
-both answered, and Docker runs a container the sandbox does not hold, with whatever it mounts.
-The profile denies connecting to a unix socket under `~/.docker`, `~/.colima`, `~/.orbstack`,
-`~/.rd` and Docker Desktop's container, to `/var/run/docker.sock`, to a `unix://` `DOCKER_HOST`,
-and to `SSH_AUTH_SOCK` and launchd's agent sockets, since an agent signs with a key the session
-cannot read. The rule comes after the network rules, so `-offline`'s allowance for unix sockets
-does not reopen them. Every Docker command in a sandboxed session fails with `permission denied
-while trying to connect to the docker API`, `docker ps`, builds and Testcontainers included;
-`-unconfined` is the way to them. All three harnesses were refused it, and `-offline` too.
+**No ssh agent answers it, and Docker does.** The profile denies connecting to `SSH_AUTH_SOCK`
+and launchd's agent sockets, since an agent signs with a key the session cannot read; the rule
+comes after the network rules, so `-offline`'s allowance for unix sockets does not reopen them.
+Docker's socket stays open, the owner's choice: agents run containers. On the node, 2026-12-24, a
+sandboxed harness's `docker ps` and a raw `_ping` to `~/.docker/run/docker.sock` answered, and a
+container runs outside the sandbox with whatever it is told to mount, the home directory
+included, so a session that reaches Docker is held by the refused list and its own judgement,
+not by the profile.
 
 **The keychain was already closed, by the read rule.** `security dump-keychain` lists 24 items
 of the node's login keychain outside the sandbox and none inside it, because the file under
