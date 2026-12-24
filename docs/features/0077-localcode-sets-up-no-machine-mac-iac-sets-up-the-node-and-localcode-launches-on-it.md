@@ -49,7 +49,7 @@ Files: `scripts/node/`, `scripts/gpuraise.sh`, `scripts/install_test.go`, `scrip
       it, with the command that removes a leftover localcode daemon
 - [x] Review: VISION says setting up a node is mac-iac's, and TECH names the config the node
       serves
-- [ ] The node's `com.localcode.gpucap` is removed, and after a restart its GPU limit is still
+- [x] The node's `com.localcode.gpucap` is removed, and after a restart its GPU limit is still
       30,720 MiB from mac-iac's daemon and `localcode start` serves
 
 ## Log
