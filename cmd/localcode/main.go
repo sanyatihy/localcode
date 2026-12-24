@@ -55,8 +55,8 @@ usage:
   localcode --help
 
 flags, before the command:
-  -sandbox           confine a harness: writes to this project, network to loopback
-  -net               let a sandboxed harness reach the network
+  -unconfined        run a harness outside the sandbox it otherwise runs in
+  -offline           close the sandbox's network to all but loopback
   -no-search         give a harness no web search; it otherwise uses Exa, a third party
   -config file       the serving config to start (default SERVE_CONFIG in
                      ~/.config/localcode/localcode.env, else config/agent.env)
@@ -75,12 +75,16 @@ type opts struct {
 	// configGiven is whether -config was typed, and not filled in by the machine's default.
 	configGiven bool
 	noServe     bool
-	net         bool
-	sandbox     bool
+	unconfined  bool
+	offline     bool
 	noSearch    bool
 }
 
 func main() {
+	// Linked under a guarded command's name, this binary is that command's wrapper.
+	if name := filepath.Base(os.Args[0]); harness.Guarded(name) {
+		os.Exit(guard(name, os.Args[1:], os.Stderr))
+	}
 	code, err := run(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "localcode: "+err.Error())
@@ -97,8 +101,8 @@ func run(argv []string) (int, error) {
 	fs.StringVar(&o.checkout, "checkout", "", "the localcode checkout to read configuration from")
 	endpoint := fs.String("endpoint", "", "the server to use")
 	config := fs.String("config", "", "the serving config to start")
-	fs.BoolVar(&o.sandbox, "sandbox", false, "confine a harness's writes and network")
-	fs.BoolVar(&o.net, "net", false, "let a sandboxed harness reach the network")
+	fs.BoolVar(&o.unconfined, "unconfined", false, "run a harness outside the sandbox")
+	fs.BoolVar(&o.offline, "offline", false, "close the sandbox's network to all but loopback")
 	fs.BoolVar(&o.noSearch, "no-search", false, "give a harness no web search")
 	fs.BoolVar(&o.noServe, "no-serve", false, "refuse if no server is running")
 	version := fs.Bool("version", false, "print which build this is, and exit")
@@ -159,10 +163,14 @@ func run(argv []string) (int, error) {
 	}
 }
 
-// retiredFlags and retiredCommands belonged to the sessions localcode ran itself until 0072.
-// They are named rather than left to `flag provided but not defined`, because each was
-// typed for a reason the harness now answers.
+// retiredFlags and retiredCommands belonged to the sessions localcode ran itself until 0072,
+// and -sandbox and -net to the opt-in sandbox 0078 made the default. They are named rather
+// than left to `flag provided but not defined`, because each was typed for a reason
+// something else now answers. -sandbox is refused rather than accepted as a no-op: alone it
+// closed the network, which the default no longer does.
 var retiredFlags = map[string]string{
+	"sandbox":         "a harness is sandboxed by default: `-offline` also closes its network, and `-unconfined` runs it outside",
+	"net":             "a sandboxed harness has the network by default: `-offline` closes it",
 	"continue":        "the harness keeps its own sessions: `localcode <harness> --continue`, in its own spelling",
 	"resume":          "the harness keeps its own sessions: pass its own option after its name",
 	"fork":            "the harness keeps its own sessions: pass its own option after its name",
@@ -745,6 +753,21 @@ var sandboxExec = "/usr/bin/sandbox-exec"
 // already has what that file set.
 var credentialRoots = []string{".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains", ".zshrc"}
 
+// deniedSockets are the unix sockets a session may not connect to: the ssh agent's, which
+// signs with a key the session cannot read and so would push without it. Resolved where it
+// exists, for the reason every path in the profile is. Docker's socket stays open: the owner's
+// agents run containers, and a container mounts what it is told, which the sandbox does not hold.
+func deniedSockets(agent string) []string {
+	if agent == "" {
+		return nil
+	}
+	out := []string{agent}
+	if target, err := filepath.EvalSymlinks(agent); err == nil && target != agent {
+		out = append(out, target)
+	}
+	return out
+}
+
 // deniedRead resolves the credential roots against home. Home is resolved once and the
 // roots built from it, rather than each root resolved in turn: a root this machine has not
 // created yet still has to be denied for the day it is. One that is a link is denied where
@@ -773,7 +796,7 @@ func deniedRead(home string) []string {
 // Every path is resolved first. On macOS /var, /tmp and /etc are symlinks into /private
 // and seatbelt matches the resolved path, so an unresolved TMPDIR denies every compiler
 // that uses one while appearing to allow it.
-func writeSandboxProfile(state, cwd string, net bool, agentState []string) (string, error) {
+func writeSandboxProfile(state, cwd string, net bool, agentState, onPath []string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("no home directory: %w", err)
@@ -834,10 +857,9 @@ func writeSandboxProfile(state, cwd string, net bool, agentState []string) (stri
 		fmt.Fprintf(&b, "(allow file-write* (regex #\"%s\"))\n", siblings)
 	}
 
-	// Loopback reaches the model and nothing else reaches anywhere. It is what makes the
-	// repository's source unable to leave the machine, and it is VISION's offline property
-	// enforced rather than configured. -net is for the session that has to install
-	// something, and it says so at startup rather than quietly.
+	// With -offline, loopback reaches the model and nothing else reaches anywhere, so the
+	// repository's source cannot leave the machine. Open by default, because search and
+	// dependency fetches need it and the keys it could carry are not in the environment.
 	if !net {
 		b.WriteString("(deny network*)\n")
 		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
@@ -845,8 +867,57 @@ func writeSandboxProfile(state, cwd string, net bool, agentState []string) (stri
 		b.WriteString("(allow network* (remote unix-socket))\n")
 	}
 
-	path := filepath.Join(state, "sandbox.sb")
-	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+	// No agent that signs outside the sandbox on the session's behalf, whether or not the
+	// network is open: after the network rules, since -offline admits every unix socket.
+	b.WriteString("(deny network-outbound\n")
+	for _, p := range deniedSockets(os.Getenv("SSH_AUTH_SOCK")) {
+		fmt.Fprintf(&b, "  (remote unix-socket (subpath %s))\n", sbplString(p))
+	}
+	b.WriteString("  (remote unix-socket (path-regex #\"^/private/tmp/com\\.apple\\.launchd\\.[^/]+/Listeners$\")))\n")
+
+	// Last, so no writable root above them and no line of the writable file reopens them:
+	// the wrappers, and this binary they are links to, are what stands between a session and
+	// the listed commands.
+	guard, err := guardDir()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(guard); err == nil {
+		guard = resolved
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("could not find this binary: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	fmt.Fprintf(&b, "(deny file-write* (subpath %s) (literal %s))\n", sbplString(guard), sbplString(self))
+	// And the folders the harness itself puts first on PATH, where a command written would run
+	// before the guard's.
+	for _, p := range onPath {
+		fmt.Fprintf(&b, "(deny file-write* (subpath %s))\n", sbplString(resolvedOrSelf(p)))
+	}
+
+	// A file of this launch's own: two sessions in one repository at once, one -offline, would
+	// otherwise read each other's network rule. Profiles a day old are no session's any more.
+	if old, err := filepath.Glob(filepath.Join(state, "sandbox-*.sb")); err == nil {
+		for _, p := range old {
+			if info, err := os.Stat(p); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	f, err := os.CreateTemp(state, "sandbox-*.sb")
+	if err != nil {
+		return "", fmt.Errorf("could not write a sandbox profile in %s: %w", state, err)
+	}
+	path := f.Name()
+	if _, err := f.WriteString(b.String()); err != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("could not write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
 		return "", fmt.Errorf("could not write %s: %w", path, err)
 	}
 	return path, nil
@@ -1025,8 +1096,8 @@ func writableConfigPath() (string, error) {
 }
 
 // extraWritable reads that config and says what it opened. A line reading `/` widens the
-// policy further than -net does and -net is the one that announces itself, so each path
-// this file opens is named on the way past.
+// policy nearly as far as -unconfined does, and -unconfined is the one that announces
+// itself, so each path this file opens is named on the way past.
 //
 // A line covering a credential root is refused instead. Denying the read while allowing
 // the write leaves the deny-list advisory: moving ~/.ssh/id_rsa into the repository needs
@@ -1129,7 +1200,18 @@ func sandboxBriefing(cwd string) string {
 		strings.Join(denied, ", ") + ", which hold credentials this work does not need: " +
 		"a refusal there is final, so report it rather than routing around it. " +
 		worktreeBriefing(cwd) +
+		strings.Join(harness.RefusedForms(), ", ") + " are refused here: say one is needed rather than " +
+		"working around it. " +
 		"If a write fails with `operation not permitted` on a path outside those, " +
 		"do not work around it: report the path, and tell the user it is allowed by " +
 		"adding that path to " + cfg + "."
+}
+
+// resolvedOrSelf is a path with its links resolved, or as given where it does not exist yet:
+// seatbelt matches the path a write resolves to.
+func resolvedOrSelf(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
 }

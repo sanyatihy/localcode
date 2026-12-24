@@ -221,7 +221,7 @@ func TestScriptPassesTheExitCodeThrough(t *testing.T) {
 
 func TestSandboxProfileConfinesWritesAndLeavesOrdinaryReadsAlone(t *testing.T) {
 	state, cwd := t.TempDir(), t.TempDir()
-	path, err := writeSandboxProfile(state, cwd, false, nil)
+	path, err := writeSandboxProfile(state, cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestSandboxProfileMakesTheAgentStateDirectoryItAllows(t *testing.T) {
 	state, cwd := t.TempDir(), t.TempDir()
 	agentState := filepath.Join(t.TempDir(), "never-run", "config")
 
-	path, err := writeSandboxProfile(state, cwd, false, []string{agentState})
+	path, err := writeSandboxProfile(state, cwd, false, []string{agentState}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestSandboxProfileDeniesReadingTheCredentialRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestSandboxRefusesToReadACredentialRoot(t *testing.T) {
 	if err := os.WriteFile(ordinary, []byte("source"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil)
+	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestSandboxRefusesToReadTheShellsStartupFileOrWhatItLinksTo(t *testing.T) {
 	if err := os.WriteFile(beside, []byte("set nu"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	profile, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestSandboxRefusesAWriteOutsideTheWorkingDirectory(t *testing.T) {
 		t.Skip("no seatbelt on this platform")
 	}
 	state, cwd := t.TempDir(), t.TempDir()
-	profile, err := writeSandboxProfile(state, cwd, false, nil)
+	profile, err := writeSandboxProfile(state, cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,8 +502,8 @@ func TestExtraWritableReadsTheConfigAndExpandsHome(t *testing.T) {
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("got %v, want %v (comments and blanks dropped, ~ expanded)", got, want)
 	}
-	// A file that widens the policy in silence is the hole nobody is told about, and -net
-	// announces a smaller one.
+	// A file that widens the policy in silence is the hole nobody is told about, and
+	// -unconfined announces a larger one.
 	for _, p := range want {
 		if !strings.Contains(said.String(), p) {
 			t.Fatalf("each path opened must be named: %q", said.String())
@@ -542,7 +542,7 @@ func TestSandboxAllowsLoopbackAndRefusesTheInternet(t *testing.T) {
 	defer srv.Close()
 
 	state, cwd := t.TempDir(), t.TempDir()
-	profile, err := writeSandboxProfile(state, cwd, false, nil)
+	profile, err := writeSandboxProfile(state, cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,9 +563,9 @@ func TestSandboxAllowsLoopbackAndRefusesTheInternet(t *testing.T) {
 	}
 }
 
-func TestNetOpensOutboundForTheSession(t *testing.T) {
+func TestTheNetworkIsOpenUnlessOffline(t *testing.T) {
 	state, cwd := t.TempDir(), t.TempDir()
-	path, err := writeSandboxProfile(state, cwd, true, nil)
+	path, err := writeSandboxProfile(state, cwd, true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,11 +574,11 @@ func TestNetOpensOutboundForTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(body), "(deny network*)") {
-		t.Fatalf("-net must lift the network denial:\n%s", body)
+		t.Fatalf("the network is closed without -offline:\n%s", body)
 	}
-	// Writes stay confined either way: -net is about reachability, not about the filesystem.
+	// Writes stay confined either way: -offline is about reachability, not the filesystem.
 	if !strings.Contains(string(body), "(deny file-write*)") {
-		t.Fatalf("-net must not widen writes:\n%s", body)
+		t.Fatalf("an open network widened writes:\n%s", body)
 	}
 }
 
@@ -604,7 +604,7 @@ func TestSandboxAllowsAWorktreeBesideTheRepositoryAndNothingElseBesideIt(t *test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(parent)) })
-	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil)
+	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -890,7 +890,7 @@ func TestStatusReportsWhereTheEndpointCameFrom(t *testing.T) {
 // in network address`, exit 65, before the session starts — so a model on another machine
 // is reached through this one's loopback and the boundary is the same one either way.
 func TestTheProfileAdmitsLoopbackAndNamesNoHost(t *testing.T) {
-	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -903,7 +903,7 @@ func TestTheProfileAdmitsLoopbackAndNamesNoHost(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(line, "localhost") && !strings.Contains(line, "unix-socket") &&
-			line != "(deny network*)" {
+			line != "(deny network*)" && line != "(deny network-outbound" {
 			t.Errorf("a network rule naming anything else is refused by seatbelt: %s", line)
 		}
 	}

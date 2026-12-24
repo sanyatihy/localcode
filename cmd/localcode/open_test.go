@@ -12,10 +12,12 @@ import (
 )
 
 // opened runs one harness against a healthy server through a recording stub, and returns
-// the arguments and the environment the stub was given.
+// the arguments and the environment the stub was given. A confined one runs under a
+// pass-through sandbox.
 func opened(t *testing.T, name, script string, o opts, args ...string) (argv []string, env string, code int) {
 	t.Helper()
 	root := fakeCheckout(t)
+	passthroughSandbox(t)
 	t.Chdir(t.TempDir())
 	file := stubAgent(t, name, script)
 	o.checkout, o.noServe = root, true
@@ -42,7 +44,7 @@ func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testin
 		name string
 		want []string // somewhere in the arguments or the environment
 	}{
-		{"claude", []string{"ANTHROPIC_BASE_URL=", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=12288", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=36864", "ANTHROPIC_MODEL=", "--disallowedTools=WebSearch", "mcp.exa.ai"}},
+		{"claude", []string{"ANTHROPIC_BASE_URL=", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=12288", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=36864", "ANTHROPIC_MODEL=", "--disallowedTools=WebSearch", "--permission-mode=acceptEdits", "mcp.exa.ai"}},
 		{"pi", []string{"LOCALCODE_ENDPOINT=", "LOCALCODE_CONTEXT=49152", "served.js", "--provider", "LOCALCODE_SEARCH="}},
 		{"codex", []string{"model_provider=", "/v1", "model_context_window=49152"}},
 	} {
@@ -65,16 +67,16 @@ func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testin
 }
 
 func TestSearchIsLeftOutWhenAskedAndWhenTheSandboxClosesTheNetwork(t *testing.T) {
-	passthroughSandbox(t)
 	for _, name := range []string{"claude", "pi"} {
 		for _, tc := range []struct {
 			label  string
 			o      opts
 			search bool
 		}{
+			{"default", opts{}, true},
 			{"-no-search", opts{noSearch: true}, false},
-			{"-sandbox", opts{sandbox: true}, false},
-			{"-sandbox -net", opts{sandbox: true, net: true}, true},
+			{"-offline", opts{offline: true}, false},
+			{"-unconfined", opts{unconfined: true}, true},
 		} {
 			t.Run(name+" "+tc.label, func(t *testing.T) {
 				argv, env, _ := opened(t, name, "", tc.o)
@@ -86,9 +88,9 @@ func TestSearchIsLeftOutWhenAskedAndWhenTheSandboxClosesTheNetwork(t *testing.T)
 	}
 }
 
-// Confined, a harness runs under sandbox-exec on the policy sessions have always had, with
-// its own state directory writable and the credential roots unread.
-func TestSandboxedHarnessRunsUnderThePolicy(t *testing.T) {
+// By default a harness runs under sandbox-exec, with its own state directory writable, the
+// credential roots unread and the network open; -offline closes it.
+func TestAHarnessIsSandboxedByDefault(t *testing.T) {
 	root := fakeCheckout(t)
 	t.Chdir(t.TempDir())
 	dir := t.TempDir()
@@ -101,21 +103,67 @@ func TestSandboxedHarnessRunsUnderThePolicy(t *testing.T) {
 	sandboxExec = stub
 	t.Cleanup(func() { sandboxExec = old })
 	argv := stubAgent(t, "pi", "")
-	code, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true, sandbox: true}, "pi", nil)
-	if err != nil || code != 0 {
-		t.Fatalf("exit %d: %v", code, err)
-	}
-	profile, err := os.ReadFile(seen)
-	if err != nil {
-		t.Fatalf("it did not run under the sandbox: %v", err)
-	}
-	for _, want := range []string{"/.pi\"", "(deny network*)", "/.ssh\"", "(deny file-write*)"} {
-		if !strings.Contains(string(profile), want) {
-			t.Errorf("the policy does not hold %q:\n%s", want, profile)
+	for _, offline := range []bool{false, true} {
+		o := opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true, offline: offline}
+		code, err := openHarness(o, "pi", nil)
+		if err != nil || code != 0 {
+			t.Fatalf("exit %d: %v", code, err)
+		}
+		profile, err := os.ReadFile(seen)
+		if err != nil {
+			t.Fatalf("it did not run under the sandbox: %v", err)
+		}
+		for _, want := range []string{"/.pi\"", "/.ssh\"", "(deny file-write*)"} {
+			if !strings.Contains(string(profile), want) {
+				t.Errorf("the policy does not hold %q:\n%s", want, profile)
+			}
+		}
+		if got := strings.Contains(string(profile), "(deny network*)"); got != offline {
+			t.Errorf("offline %v: the network is closed: %v", offline, got)
+		}
+		if a, _ := os.ReadFile(argv); !strings.Contains(string(a), "You are running in a sandbox") {
+			t.Error("the harness is not told what it is inside")
 		}
 	}
-	if a, _ := os.ReadFile(argv); !strings.Contains(string(a), "You are running in a sandbox") {
-		t.Error("the harness is not told what it is inside")
+}
+
+// -unconfined runs the harness itself, untold of a sandbox it is not in, and with
+// -offline, which only a sandbox can honour, it is refused before anything runs.
+func TestUnconfinedRunsTheHarnessOutsideTheSandbox(t *testing.T) {
+	root := fakeCheckout(t)
+	t.Chdir(t.TempDir())
+	// No sandbox-exec at all, so a run that reached for it would be refused.
+	old := sandboxExec
+	sandboxExec = filepath.Join(t.TempDir(), "absent")
+	t.Cleanup(func() { sandboxExec = old })
+	argv := stubAgent(t, "pi", "")
+	o := opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true, unconfined: true}
+	if code, err := openHarness(o, "pi", nil); err != nil || code != 0 {
+		t.Fatalf("exit %d: %v", code, err)
+	}
+	if a, _ := os.ReadFile(argv); strings.Contains(string(a), "You are running in a sandbox") {
+		t.Error("an unconfined harness is told it is sandboxed")
+	}
+	o.offline = true
+	if code, err := openHarness(o, "pi", nil); code != 2 || err == nil {
+		t.Errorf("-unconfined -offline: exit %d, %v; want a refusal", code, err)
+	}
+}
+
+// Without sandbox-exec, as on the Linux CI, a default run is refused before a model is
+// loaded, naming the way out, rather than run unconfined in silence.
+func TestNoSandboxIsRefusedRatherThanSkipped(t *testing.T) {
+	root := fakeCheckout(t)
+	old := sandboxExec
+	sandboxExec = filepath.Join(t.TempDir(), "absent")
+	t.Cleanup(func() { sandboxExec = old })
+	argv := stubAgent(t, "pi", "")
+	code, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true}, "pi", nil)
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "-unconfined") {
+		t.Errorf("exit %d, %v; want a refusal naming -unconfined", code, err)
+	}
+	if _, err := os.Stat(argv); err == nil {
+		t.Error("the harness ran without its sandbox")
 	}
 }
 
@@ -152,7 +200,10 @@ func TestOpeningAHarnessWritesNothingToTheRepositoryOrItsOwnSettings(t *testing.
 	repo := t.TempDir()
 	t.Chdir(repo)
 	stubAgent(t, "claude", "")
-	if _, err := openHarness(opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true}, "claude", nil); err != nil {
+	// Unconfined, because a sandbox writes its policy under the home directory and makes the
+	// harness's state directory there for it, which is localcode's state and not settings.
+	o := opts{checkout: root, endpoint: healthy(t, http.StatusOK), noServe: true, unconfined: true}
+	if _, err := openHarness(o, "claude", nil); err != nil {
 		t.Fatal(err)
 	}
 	home, err := os.UserHomeDir()
@@ -187,7 +238,7 @@ func TestAServerThatIsNotReadyIsRefusedWhenNoneMayBeStarted(t *testing.T) {
 // the same spelling is the harness's own.
 func TestWhatIsRetiredNamesItsReplacement(t *testing.T) {
 	for _, argv := range [][]string{
-		{"-continue"}, {"--resume", "x"}, {"-sessions=3", "fix it"}, {"-ceiling", "50", "claude"},
+		{"-sandbox", "pi"}, {"-net", "claude"}, {"-continue"}, {"--resume", "x"}, {"-sessions=3", "fix it"}, {"-ceiling", "50", "claude"},
 		{"-harness", "pi"}, {"sessions"}, {"account"}, {"hook", "gate"}, {"-config", "x.env", "-calls", "9"},
 	} {
 		if err := retired(argv); err == nil || !strings.Contains(err.Error(), "is gone: ") {
@@ -226,18 +277,19 @@ func remoteServer(t *testing.T) (endpoint string) {
 	return "http://node.test" + port
 }
 
-// A harness goes to another machine's model directly. Only a sandbox, which admits nothing
-// but loopback, needs it brought here.
-func TestARemoteModelIsReachedDirectlyAndThroughLoopbackWhenConfined(t *testing.T) {
-	passthroughSandbox(t)
+// A harness goes to another machine's model directly. Only a sandbox without the network,
+// which admits nothing but loopback, needs it brought here.
+func TestARemoteModelIsReachedDirectlyAndThroughLoopbackWhenOffline(t *testing.T) {
 	remote := remoteServer(t)
-	_, env, _ := opened(t, "pi", "", opts{endpoint: remote})
-	if !strings.Contains(env, "LOCALCODE_ENDPOINT="+remote+"\n") {
-		t.Errorf("the harness was not given %s", remote)
+	for _, o := range []opts{{endpoint: remote}, {endpoint: remote, unconfined: true}} {
+		_, env, _ := opened(t, "pi", "", o)
+		if !strings.Contains(env, "LOCALCODE_ENDPOINT="+remote+"\n") {
+			t.Errorf("unconfined %v: the harness was not given %s", o.unconfined, remote)
+		}
 	}
-	_, env, _ = opened(t, "pi", "", opts{endpoint: remote, sandbox: true})
+	_, env, _ := opened(t, "pi", "", opts{endpoint: remote, offline: true})
 	if !strings.Contains(env, "LOCALCODE_ENDPOINT=http://127.0.0.1:") {
-		t.Error("a confined harness was sent off this machine, where its sandbox refuses it")
+		t.Error("an offline harness was sent off this machine, where its sandbox refuses it")
 	}
 }
 
@@ -266,6 +318,7 @@ func TestOpeningAHarnessStartsAnotherMachinesModelThere(t *testing.T) {
 	}
 	t.Cleanup(func() { serverReachable = old })
 
+	passthroughSandbox(t)
 	if code, err := openHarness(opts{checkout: root, endpoint: remote}, "pi", nil); err != nil || code != 0 {
 		t.Fatalf("exit %d: %v", code, err)
 	}

@@ -1,9 +1,9 @@
 ---
 id: 0078
 title: A local model's session is sandboxed and kept from destructive commands unless the owner says otherwise
-status: Draft
+status: Submitted
 created: 2026-12-23
-submitted:
+submitted: 2026-12-24
 needs:
 ---
 
@@ -39,27 +39,36 @@ otherwise for that session.
   action; the default mode asks before every edit.
 - **One list of refused commands**, in `internal/harness`: `git push`, `git reset --hard`,
   `git clean`, `git checkout --` and `git restore` without `--staged`, `git stash drop` and
-  `clear`, `git worktree remove`, `sudo`, `launchctl`, and `docker run` and `exec`. Each harness
+  `clear`, `git worktree remove`, `sudo`, `launchctl`, `rm` both recursive and forced, and
+  `kill`, `pkill` and `killall`. Each harness
   gets it as wrapper commands put first on its `PATH` inside the sandbox, which refuse a listed
   form with a message naming it and run the real command otherwise, and Claude Code gets it as its
   own deny rules as well. Rejected: each harness's own rules alone, since Pi has none and Codex
   keeps its rules in the owner's configuration. A wrapper stops a model that types `git`, not
   one that types `/usr/bin/git`; the sandbox is what holds against that.
-- **Two gaps are tested and closed:** whether a sandboxed harness can reach Docker's socket, and
-  whether git can push through the macOS keychain with the keys hidden. Each that it can is
-  denied in the profile, with what that breaks recorded in TECH.
+- **Two gaps are tested:** whether a sandboxed harness can reach Docker's socket, and whether git
+  can push through the macOS keychain with the keys hidden. The keychain is closed. Docker stays
+  open, because agents run containers, and TECH records that a container is outside the sandbox.
 
 Files: `cmd/localcode`, `internal/harness`, `harness/README.md`, `README.md`, `docs/TECH.md`.
 
 ## Tasks
 
-- [ ] `localcode <harness>` is sandboxed unless `-unconfined` is given, the network is open
+- [x] `localcode <harness>` is sandboxed unless `-unconfined` is given, the network is open
       unless `-offline` is given, and the launcher's tests cover both ways
-- [ ] Claude Code opens in accept-edits mode when the owner names no permission mode
-- [ ] Each listed command is refused in Claude Code, Pi and Codex on the node, and an unlisted
+- [x] Claude Code opens in accept-edits mode when the owner names no permission mode
+- [x] Each listed command is refused in Claude Code, Pi and Codex on the node, and an unlisted
       form of the same command runs
-- [ ] A sandboxed harness on the node can neither reach Docker's socket nor push through the
+- [x] A sandboxed harness on the node can neither reach Docker's socket nor push through the
       keychain, or TECH records which it can and why that stays
-- [ ] README and TECH describe the defaults, the list and the ways out
+- [x] Review: Docker stays reachable and leaves the list, and `rm` both recursive and forced,
+      `kill`, `pkill` and `killall` join it
+- [x] Review: abbreviated git options and `rm`'s later `-i` are read as git and `rm` read them,
+      Pi's own PATH folder is unwritable, each launch writes its own profile, and a wrapper
+      passes over a command it cannot run
+- [x] README and TECH describe the defaults, the list and the ways out
 
 ## Log
+- 2026-12-24 · The owner's agents must run Docker, so its socket stays open and `docker run` and
+  `exec` leave the list; a container is outside the sandbox, which TECH says. The owner added
+  `rm` both recursive and forced, and `kill`, `pkill` and `killall`, to the list.

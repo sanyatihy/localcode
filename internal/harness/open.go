@@ -32,7 +32,10 @@ type Opened struct {
 	Args     []string
 	Env      []string
 	Writable []string
-	Hidden   []string // names of the owner's variables the harness is not given
+	// OnPath are folders under Writable the harness puts first on its commands' PATH, which a
+	// sandbox has to keep unwritable, or a command placed there would run before the guard's.
+	OnPath []string
+	Hidden []string // names of the owner's variables the harness is not given
 }
 
 // Session is how one harness is opened. Briefing is text for its system prompt, empty for
@@ -45,6 +48,7 @@ type Session struct {
 	Confined bool
 
 	parent []string // the owner's environment less what looks like a credential
+	own    []string // the user's own arguments, which an opener reads and never changes
 }
 
 var openers = map[string]func(Session) (Opened, error){
@@ -74,6 +78,7 @@ func Open(name string, s Session, args []string) (Opened, error) {
 	}
 	var hidden []string
 	s.parent, hidden = WithoutSecrets(os.Environ())
+	s.own = args
 	o, err := open(s)
 	if err != nil {
 		return Opened{}, err
@@ -107,6 +112,13 @@ func openClaude(s Session) (Opened, error) {
 	// Joined with `=`, because both take a list and would swallow the user's prompt as part
 	// of it.
 	args := []string{"--disallowedTools=WebSearch"}
+	if s.Confined {
+		// Ahead of the wrappers on its PATH, so a listed form is refused before it runs, with
+		// Claude Code's own message.
+		for _, rule := range claudeDenyRules() {
+			args = append(args, "--disallowedTools="+rule)
+		}
+	}
 	if isQwen4(s.Model) {
 		// Claude Code sends its own effort level, from the user's settings, and the server takes
 		// it as Qwen4's. Its medium and max are levels Qwen4 refuses with HTTP 400.
@@ -123,7 +135,21 @@ func openClaude(s Session) (Opened, error) {
 	if s.Briefing != "" {
 		args = append(args, "--append-system-prompt="+s.Briefing)
 	}
+	if !namesPermissionMode(s.own) {
+		// Auto mode's check runs on Anthropic's side and never reaches a local model, so it
+		// refuses every action, and the default mode asks before every edit.
+		args = append(args, "--permission-mode=acceptEdits")
+	}
 	return Opened{Args: args, Env: env, Writable: homeDirs(".claude")}, nil
+}
+
+// namesPermissionMode reports whether the user chose Claude Code's mode themselves, in
+// either spelling of the flag or by skipping permissions, which is a mode of its own.
+func namesPermissionMode(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--permission-mode" || strings.HasPrefix(a, "--permission-mode=") ||
+			a == "--dangerously-skip-permissions"
+	})
 }
 
 // qwen4Effort is the reasoning effort every harness asks Qwen4 for, the one the node serves by
@@ -149,7 +175,8 @@ func openPi(s Session) (Opened, error) {
 	if s.Briefing != "" {
 		args = append(args, "--append-system-prompt", s.Briefing)
 	}
-	return Opened{Args: args, Env: env, Writable: homeDirs(".pi")}, nil
+	// Pi puts ~/.pi/agent/bin first on its shell's PATH (1.11.0).
+	return Opened{Args: args, Env: env, Writable: homeDirs(".pi"), OnPath: homeDirs(".pi/agent/bin")}, nil
 }
 
 func openCodex(s Session) (Opened, error) {
@@ -176,6 +203,9 @@ func openCodex(s Session) (Opened, error) {
 		// Codex confines its own commands with the same mechanism, and macOS refuses one
 		// sandbox inside another: every command would fail. The outer one holds it instead.
 		args = append(args, set("sandbox_mode", `"danger-full-access"`)...)
+		// Its commands otherwise run in a login shell, whose startup puts /usr/bin and
+		// Homebrew back ahead of the wrappers the launcher put first on PATH.
+		args = append(args, set("allow_login_shell", "false")...)
 	}
 	return Opened{Args: args, Env: s.parent, Writable: homeDirs(".codex")}, nil
 }

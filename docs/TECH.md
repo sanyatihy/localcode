@@ -2369,20 +2369,27 @@ unchanged.
 **Search is Exa's keyless one, given to Claude Code and Pi for the session**, because a local
 model has none: Claude Code's own runs on Anthropic's side and answers empty. Codex is given
 none: it listed the server and never called its tools, and a session told to went looking
-through the machine instead, printing the environment on the way. `-no-search` leaves it out, and so does a
-sandbox without `-net`.
+through the machine instead, printing the environment on the way. `-no-search` leaves it out, and so does
+`-offline`.
 
-**`-sandbox` puts the harness under the policy below**, with its own state directory writable.
-Codex confines its commands with the same mechanism and macOS refuses one sandbox inside
-another, so it is told to leave that to the outer one. On the node, 2026-12-21, all three wrote
-inside the project and were refused a write in the home directory, `https://example.com` and
-`~/.ssh`.
+**A harness runs under the policy below unless `-unconfined` is given** (0078), with its own
+state directory writable and the network open. `-unconfined` runs it as it runs without
+localcode and says so on stderr; with `-offline` it is refused, and so is any run where
+`sandbox-exec` is missing, before a model loads. `-sandbox` and `-net` are refused by name,
+because `-sandbox` alone closed the network, which the default no longer does. Codex confines
+its commands with the same mechanism and macOS refuses one sandbox inside another, so it is told
+to leave that to the outer one. On the node, 2026-12-21, under `-offline`, all three wrote inside
+the project and were refused a write in the home directory, `https://example.com` and `~/.ssh`.
+
+**Claude Code opens in accept-edits mode** unless the user's arguments name `--permission-mode`
+or `--dangerously-skip-permissions`. Its auto mode's check runs on Anthropic's side and never
+reaches a local model, so it refuses every action, and its default mode asks before every edit.
 
 **A model on another machine is started there.** With `user@host` in `~/.config/localcode/ssh`,
 opening a harness on an endpoint that is down runs `localcode start` over ssh, which starts the
 server in the background and returns when it answers. That shell reads no `~/.zprofile`, so the
 launcher adds Homebrew to the end of `PATH` itself. The serving machine picks its own config, so
-`-config` is refused. The harness talks to the endpoint directly; only `-sandbox` puts the model
+`-config` is refused. The harness talks to the endpoint directly; only `-offline` puts the model
 on a free loopback port. The node shares its loopback port with the tailnet through `tailscale
 serve --bg --tcp=8081 tcp://127.0.0.1:8081`, and its home network finds the port closed.
 
@@ -2396,7 +2403,7 @@ own settings are added after. Clearing the environment is not enough for Codex: 
 snapshot runs `~/.zshrc` and hands the result to every command, and started from an empty
 environment it had 20 of the owner's keys back. `features.shell_snapshot=false` stops it. From a
 shell exporting 22, a command run by each of the three saw none, 2026-12-21, on Claude Code
-2.1.352 and Codex 0.177.4. A key in a file is still readable without `-sandbox`.
+2.1.352 and Codex 0.177.4. A key in a file is still readable with `-unconfined`.
 
 **Flags end at the command.** `localcode serve -config x` parsed as `serve`, served the default
 and said nothing, so an argument after `serve`, `status` or `stop` is now refused.
@@ -2597,6 +2604,33 @@ roots and the agent's own state; reads are open apart from the credential roots,
 an agent that cannot read a toolchain cannot use one. Go, Python, Node, `make` and `git`
 all complete under it.
 
+**A short list of destructive commands is refused as well, and it is not the boundary.**
+`internal/harness/refused.go` holds it: `git push`, `git reset --hard`, `git clean`,
+`git checkout --`, `git restore` without `--staged` (or with `--worktree`), `git stash drop` and
+`clear`, `git worktree remove`, `sudo`, `launchctl`, `rm` both recursive and forced however
+spelt, and `kill`, `pkill` and `killall`. Docker is not on it: the owner's agents run containers.
+Global options are read past, so `git -C dir push` is `git push`, and a long option counts
+abbreviated, as git takes it: `--har` is `--hard`. Of `rm`'s `-f` and `-i` the later wins, as
+`rm` reads them, so `rm -rfi` asks and runs. Pi puts `~/.pi/agent/bin` first on its shell's
+`PATH`, so the profile keeps that folder unwritable, and each launch writes a profile of its own,
+so two sessions in one repository cannot read each other's network rule. The launcher links its own
+binary under `git`, `sudo`, `launchctl`, `rm`, `kill`, `pkill` and `killall` in
+`~/.local/state/localcode/guard/` and puts that first on the harness's `PATH`; run by one of
+those names it refuses a listed form, naming it and `-unconfined`, and execs the next command
+of that name on `PATH` otherwise. The profile's last rule denies writing that directory and the
+binary, so no writable root or line of `writable` reopens them. Claude Code is also given the
+list as `--disallowedTools` rules, `Bash(git push)` and `Bash(git push *)` for each form, but none
+for `git restore`, since a deny rule wins over every allow and `git restore --staged` would go
+with it. Codex runs its commands in a login shell, whose startup put `/usr/bin` and Homebrew back
+ahead of the wrappers, so it is told `allow_login_shell=false`; Claude Code's and Pi's shells
+keep `PATH` as given. On the node, 2026-12-24, with Claude Code 2.1.352, Pi 1.10.0 and Codex
+0.179.0 driven by a scripted endpoint, every listed form was refused in all three, by Claude
+Code's own rules first and by the wrapper when spelled `sh -c '…'`, and `git status`,
+`git restore --staged`, `git stash list`, `git worktree list` and `docker ps` ran. A model that
+types `/usr/bin/git`, an alias or `zsh -lc` is not stopped by the wrapper; it is still inside
+the sandbox. `kill` is also a shell builtin, which no wrapper sees: Claude Code's own rule stops
+it, and in Pi and Codex the wrapper stops only `/bin/kill`, as `xargs kill` runs it.
+
 **The credential roots are denied for reading**, because the working tree is a channel off
 this machine — a human pushes it — and a network the sandbox already closed is not the one
 that carries a key out. `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh` and
@@ -2605,14 +2639,30 @@ by the file it links to, since that is where a shell's exported keys are written
 `go version` are untouched, which is what makes the list safe to deny. The appended
 briefing names them and why, for the reason it names the writable ones: a
 refusal a session cannot explain becomes a session working around it. A session therefore
-cannot authenticate over ssh even under `-net`, which is the point of the list rather than
+cannot authenticate over ssh with the network open, which is the point of the list rather than
 a cost of it: a key it can read is a key it can copy into the working tree. What the shell exported
 is held back before any harness starts, confined or not
 ([above](#localcode-opens-a-harness-and-runs-none)).
 
-**The network is loopback-only**, so a repository's source cannot leave the machine and
-`curl | sh` fetches nothing — VISION's offline property enforced rather than configured.
-`-net` lifts it for one session and widens reachability, never the filesystem.
+**No ssh agent answers it, and Docker does.** The profile denies connecting to `SSH_AUTH_SOCK`
+and launchd's agent sockets, since an agent signs with a key the session cannot read; the rule
+comes after the network rules, so `-offline`'s allowance for unix sockets does not reopen them.
+Docker's socket stays open, the owner's choice: agents run containers. On the node, 2026-12-24, a
+sandboxed harness's `docker ps` and a raw `_ping` to `~/.docker/run/docker.sock` answered, and a
+container runs outside the sandbox with whatever it is told to mount, the home directory
+included, so a session that reaches Docker is held by the refused list and its own judgement,
+not by the profile.
+
+**The keychain was already closed, by the read rule.** `security dump-keychain` lists 24 items
+of the node's login keychain outside the sandbox and none inside it, because the file under
+`~/Library/Keychains` cannot be opened, and `git credential-osxkeychain` reads that file. Nothing
+more is denied for it. Over ssh a test credential cannot be stored (`-25308`, interaction not
+allowed), so the check reads what is there rather than a planted one.
+
+**The network is open unless `-offline` is given** (0078): search and dependency fetches need
+it, and the keys it could carry are not in the environment. `-offline` holds it to loopback, so
+a repository's source cannot leave the machine and `curl | sh` fetches nothing — VISION's
+offline property enforced rather than configured. Either way the filesystem is the same.
 
 **Seatbelt admits no host but `*` or `localhost` in a network rule.** A profile carrying
 `(allow network-outbound (remote ip "10.0.0.5:8081"))` is refused by `sandbox-exec -f` with
@@ -2621,7 +2671,7 @@ bracketed IPv6 form fails the same way. There is therefore no rule that admits o
 machine, and `*` would open the whole network, which is the property the sandbox exists to
 hold.
 
-**A confined session reaches a model on another machine through loopback.** The launcher
+**An offline session reaches a model on another machine through loopback.** The launcher
 reverse-proxies the endpoint on a free loopback port for the length of the run and hands the
 harness that address, so the profile is unchanged.
 
@@ -2647,8 +2697,7 @@ names the paths their ecosystems need — the tool learns no language.
 
 **A widening says what it opened, and cannot undo a denial.**
 `~/.config/localcode/writable` was read and applied in silence, so a line reading `/` opened
-the whole filesystem while `-net` announced a smaller hole; each path it opens is now named
-on stderr. A line covering a credential root is refused instead of announced, because
+the whole filesystem and nothing said so; each path it opens is now named on stderr. A line covering a credential root is refused instead of announced, because
 denying the read while allowing the write leaves the list advisory — moving `~/.ssh/id_rsa`
 into the working tree needs no read at all.
 
