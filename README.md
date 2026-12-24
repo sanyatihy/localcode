@@ -194,120 +194,27 @@ Nothing authenticates, so serve only on a network you trust.
 
 ### Dedicated node
 
-A Mac kept only to serve: no desk, lid closed, reachable by SSH, set up by running the
-scripts below in order. Each one is re-runnable and skips what is already done. The node
-here is an M5 Max with 36 GB that the laptop reaches over Tailscale, or over a Thunderbolt
-cable when Tailscale is down; it serves
-[`config/node.env`](config/node.env) at 49,152 tokens.
+A Mac kept to serve, reachable by SSH. localcode sets up no machine: mac-iac
+(`sanyatihy/mac-iac`) sets up the node, through its feature 0044 — the macOS settings, SSH,
+the firewall, power, and the GPU wired limit raised at every boot by its LaunchDaemon
+`com.sanyatihy.mac-iac.gpu-limit`. On a node it has set up, install localcode as on any Mac
+([Getting started](#getting-started)); it serves on demand, when `localcode start` runs there
+or a harness opened from the laptop asks for the model. The node here is an M5 Max with 36 GB
+that the laptop reaches over Tailscale, or over a Thunderbolt cable when Tailscale is down.
 
-**0. What macOS will not let a script do.** Do these once, at the machine:
-
-- Join the node to Wi-Fi, which is how it reaches the internet, and to your tailnet, which is
-  how the laptop reaches it.
-- Create the serving user, and turn on System Settings › General › Sharing › Remote Login
-  for it. Nothing can enable the first login remotely, and a fresh account has no session.
-- Copy your key: `ssh-copy-id <user>@<node>`. Password login is turned off in step 2, and
-  a node with no key installed has no way back in.
-- Turn on System Settings › General › Sharing › Remote Login › (i) › "Allow full disk
-  access for remote users". Step 2's Remote Login levers need it, and root is not enough;
-  for an SSH session the grant is on the node, not on the machine you connect from.
-- Check `fdesetup status`. With FileVault on, no daemon starts and no key-only SSH login
-  works until somebody unlocks the data volume after a reboot: either turn it off on a
-  machine that only serves, or accept that a reboot needs a password before it serves.
-
-**1. Bootstrap, over SSH as the serving user.** Fetch the script on its own — there is no
-checkout yet — read it, then run it:
+A Mac that still has a daemon localcode used to install, `com.localcode.gpucap`,
+`com.localcode.serve` or the retired USB link's `com.localcode.link`, drops them, root's copies
+of their scripts and their logs with one command, then a restart:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/sanyatihy/localcode/main/scripts/node/bootstrap.sh
-sudo -v
-LOCALCODE_NODE=1 bash bootstrap.sh
+sudo sh -c 'for d in gpucap serve link; do launchctl bootout system/com.localcode.$d; done; rm -f /Library/LaunchDaemons/com.localcode.*.plist; rm -rf /usr/local/libexec/localcode /Library/Logs/localcode'
 ```
 
-It installs the Command Line Tools without the GUI dialog, Homebrew, `go`, `python`,
-`llama.cpp` and Claude Code, runs the `qwen35` architecture check, clones this repository
-into `~/Developer/localcode` and runs `make install`. It prints what it did and what was
-already there; a second run should say it did nothing. `LOCALCODE_REF` names the branch to
-check out and defaults to `main`, so pass it on a node that follows a branch or the rerun
-switches the checkout back. `sudo -v` first because it asks for
-the password once, in your session, rather than installing a sudoers rule. It appends
-Homebrew to `~/.zprofile`, which this shell has already read: open a new SSH session, or run
-`exec zsh -l`, before step 2.
+`launchctl` reports an error for each daemon that is not loaded, and the removal still runs.
+The serving user's `~/.local/state/localcode/serve.on` and `serving.env`, and
+`~/.config/localcode/serve.env`, are no longer read and can go too.
 
-**2. Prepare**, from `~/Developer/localcode`:
-
-```sh
-sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/prepare.sh
-```
-
-It turns off Spotlight, Siri, Apple Intelligence, Handoff, AirPlay, Bluetooth, Time Machine,
-automatic updates, the screen saver, sleep on power and every sharing service but Remote
-Login, restricts SSH to the serving user by key, and leaves Wi-Fi alone. It then prints what
-macOS still keeps with nobody logged in and refuses a node reading above the record in
-[`config/machine-m5max-36gb.json`](config/machine-m5max-36gb.json). Run it logged out at the
-login window.
-
-**3. Install the daemons:**
-
-```sh
-sudo LOCALCODE_NODE=1 SERVE_USER=<user> ./scripts/node/install.sh
-```
-
-`com.localcode.gpucap` applies the GPU wired cap as root at every boot, and
-`com.localcode.serve` serves `config/node.env` as the serving user bound to `0.0.0.0`. Both
-log to `/Library/Logs/localcode/`.
-
-A Mac that also does other work and starts the model on demand needs only the cap, which a
-restart otherwise undoes:
-
-```sh
-sudo LOCALCODE_NODE=1 ./scripts/node/install.sh --cap-only
-```
-
-That installs `com.localcode.gpucap` and nothing else: no server at boot, and nothing bound
-beyond loopback. To undo it, `sudo launchctl bootout system/com.localcode.gpucap`, then
-`sudo rm /Library/LaunchDaemons/com.localcode.gpucap.plist`, and restart.
-
-The cap runs as root, so it runs copies `install.sh` puts in `/usr/local/libexec/localcode`,
-owned by root, never the checkout, which anything running as you can write. So after a pull
-that changes `cap.sh`, the scripts it runs or the machine file, run `install.sh` again on each
-machine; until then root keeps running the old copy. To check what root runs:
-
-```sh
-ls -lR /usr/local/libexec/localcode
-plutil -p /Library/LaunchDaemons/com.localcode.gpucap.plist
-```
-
-A Mac that still has the retired USB link's daemon, `com.localcode.link`, drops it, root's
-copy of its script and its log with:
-
-```sh
-sudo launchctl bootout system/com.localcode.link; sudo rm -f /Library/LaunchDaemons/com.localcode.link.plist /usr/local/libexec/localcode/scripts/node/link.sh /Library/Logs/localcode/link.log
-```
-
-`launchctl` reports an error when the daemon is not loaded, and the removal still runs. On a
-Mac with no other `com.localcode.*` daemon in `/Library/LaunchDaemons`, nothing else in
-`/usr/local/libexec/localcode` or `/Library/Logs/localcode` is used, and `sudo rm -rf` removes
-both.
-
-The serving daemon is gated on a switch file, `~/.local/state/localcode/serve.on` in the
-serving user's home: launchd keeps the server up while that file is there and leaves it down
-while it is not. `install.sh` creates it on a first install, and after that it is the node's
-on-off switch — `./scripts/stop.sh` removes it and waits for the memory back, `localcode
-serve` puts it back, and neither needs `sudo`, because the file belongs to the serving user.
-It survives a reboot, so a node stopped on purpose comes up not serving.
-
-What the node serves that the committed config does not goes in `~/.config/localcode/serve.env`
-in the serving user's home, `KEY="value"` lines applied over `config/node.env`, for example
-`CTX_SIZE="65536"`. The repository holds defaults; a setting one machine runs is that
-machine's state. The daemon writes the merged file to `~/.local/state/localcode/serving.env`
-and names it in its banner, so what is being served is one file a reader can open. Restart
-with `localcode stop` and `localcode serve` to apply a change.
-
-Every node script refuses without `LOCALCODE_NODE=1`, because each ruins a machine somebody
-works at.
-
-**4. Drive it from the laptop**, over Tailscale, where `<node>` is the node's tailnet name or
+**Drive it from the laptop**, over Tailscale, where `<node>` is the node's tailnet name or
 address:
 
 ```sh
@@ -321,9 +228,9 @@ password:
 ```sh
 echo 'http://<node>:8081' > ~/.config/localcode/endpoint
 echo '<user>@<node>' > ~/.config/localcode/ssh
-localcode stop      # over SSH: removes the switch, waits for the node's memory back
+localcode stop      # over SSH: stops the node's server, waits for its memory back
 localcode status    # nothing serving
-localcode start     # puts the switch back, waits for the model to answer
+localcode start     # over SSH: starts it there, waits for the model to answer
 ```
 
 When Tailscale is down, the Thunderbolt bridge is the fallback. Each Mac's Thunderbolt Bridge
@@ -339,8 +246,8 @@ localcode -endpoint http://127.0.0.1:18081 -no-serve claude
 `-no-serve` because nothing on the laptop should start a model; start the node's with
 `ssh <user>@10.99.1.2 localcode start` first.
 
-Both run the node's own `~/.local/bin/localcode` over `ssh -o BatchMode=yes`, so the key from
-step 0 is what authorises them and a missing key is an error rather than a prompt. Without
+Both run the node's own `~/.local/bin/localcode` over `ssh -o BatchMode=yes`, so your key on
+the node is what authorises them and a missing key is an error rather than a prompt. Without
 `~/.config/localcode/ssh` they refuse: an endpoint somebody else shares is not this laptop's
 to stop.
 
@@ -363,7 +270,8 @@ only on a network you trust.
 
 A 36 GB M5 Max that is logged in and runs Docker or agents can serve
 [Qwen4-35B-A3B](config/node-qwen4.env) at 262,144 tokens on demand. The first start downloads
-about 33 GB, and it wants the raised GPU cap that `install.sh --cap-only` keeps (above):
+about 33 GB, and it wants the GPU wired limit raised to 30,720 MiB, which mac-iac's daemon sets
+at every boot (above):
 
 ```sh
 localcode -config config/node-qwen4.env claude

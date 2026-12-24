@@ -88,145 +88,56 @@ link and its daemon are gone (0075). Both lids
 closed and reopened on 2026-09-14 left the node awake: its power log shows no sleep after
 preparation, and `disablesleep` held.
 
+**mac-iac sets up the node, and localcode launches on it** (0077). mac-iac
+(`sanyatihy/mac-iac`, its feature 0044) holds the node's macOS settings, SSH, firewall and
+power, and raises its GPU wired limit to 30,720 MiB at every boot through its own
+LaunchDaemon, `com.sanyatihy.mac-iac.gpu-limit`. localcode sets up no machine and installs no
+daemon: the node serves on demand, from `localcode start` there or a harness opened from the
+laptop, exactly as any Mac does. A Mac that still has a daemon localcode used to install,
+0056's GPU cap or serving daemon, removes it with the command README gives.
+
 **The node needs no session, measured 2026-09-20.** Rebooted to the login window, the node
 answered SSH by key over a Thunderbolt bridge one minute after boot with no console user, the
-cap daemon had applied 30,720 MiB and the serving daemon's server was healthy. Every row 0062
-takes is therefore `headless`, the state 0056's floor and idle record were read in. With its
-own lid closed and the laptop open, the node served and passed `smoke` on 2026-09-15. A pulled
-power cable does nothing to it: the node is a MacBook and runs on its battery, so
-`autorestart` covers only a battery that has drained, and the recovery test is a hard
-restart from the power button.
+cap daemon of the time had applied 30,720 MiB and its serving daemon's server was healthy.
+Every row 0062 takes is therefore `headless`, the state 0056's floor and idle record were read
+in. With its own lid closed and the laptop open, the node served and passed `smoke` on
+2026-09-15. A pulled power cable does nothing to it: the node is a MacBook and runs on its
+battery, so `autorestart` covers only a battery that has drained, and the recovery test is a
+hard restart from the power button.
 
-**A clean node is installed by `scripts/node/bootstrap.sh`**, which is the whole path from a
-new macOS to a checkout that can serve: the Command Line Tools through `softwareupdate`
-rather than the GUI dialog, Homebrew non-interactively, `go`, `python`, `llama.cpp` and
-Claude Code, README's `qwen35` architecture check on `libllama.dylib`, the clone at
-`LOCALCODE_REF` and `make install`. Every step checks before it acts and the run prints what
-it did against what was already there, so rerunning it is how the node is changed. Nothing is
-installed on that machine by hand, which makes it the clean-state test of this script; the
-steps macOS leaves manual are listed in README, and root steps are typed by the owner over
-SSH rather than granted by a sudoers rule. Run on the node 2026-09-14 from a clean macOS
-26.5.2, it installed the Command Line Tools ("Command Line Tools for Xcode 26.6"), Homebrew,
-`go`, `python`, llama.cpp b10809 and the `claude-code` cask, passed the `qwen35` check,
-cloned and ran `make install`; the rerun reported every step already in place but the
-checkout update and the `make install` that follows it, which ran because trunk had moved.
-`LOCALCODE_REF` defaults to `main`, so a rerun on a node following a branch switches the
-checkout back unless it is passed.
+**The node's idle record is 0056's levers as a set.** With Apple Intelligence, Siri and
+Spotlight, iCloud, Handoff, AirPlay and every sharing service but Remote Login, Time Machine
+and the update daemon, Bluetooth, the screen saver and sleep on power off, keys-only SSH for
+the serving user and the firewall in stealth mode, and iCloud still signed in, the node idled
+at 2.60 GB anonymous and 1.93 GB wired at the login window, against 3.98 GB and 2.05 GB before
+any lever. On 36 GB none is worth removing for what it saves. The machine file keeps that
+reading as `idle_anonymous_gb` and `idle_wired_gb`, the record its `reserve_gb` is derived
+from. Three things the first node taught, 2026-09-14: the application firewall must keep
+Apple's built-in software admitted (`--setallowsigned on`), because with it off the node
+accepted the TCP connection on port 22 and never sent sshd's banner, allow list or not;
+`softwareupdated` cannot be booted out while System Integrity Protection is on (launchctl
+exit 150); and the SSH access group nests `admin` by GUID on a fresh install, which
+`dseditgroup` removes by name only.
 
-**A node is prepared by `scripts/node/prepare.sh`**, which applies the OS levers 0056 lists
-— Apple Intelligence, Siri and Spotlight, iCloud, Handoff, AirPlay and every sharing service
-but Remote Login, Time Machine and the update daemon, Bluetooth, the screen saver, sleep on
-power, keys-only SSH for the serving user and the firewall in stealth mode — with nobody
-logged in, and Wi-Fi left alone. It then reads `memprobe.sh` and refuses a node whose idle
-`anonymous_gb` or `wired_gb` is above `idle_anonymous_gb` and `idle_wired_gb` in the machine
-file; a machine file with no record yet gets the readings printed instead. The levers are
-measured as a set, not one by one: on 36 GB none is worth removing for what it saves. Three things the first node taught, 2026-09-14: the application
-firewall must keep Apple's built-in software admitted (`--setallowsigned on`), because with
-it off the node accepted the TCP connection on port 22 and never sent sshd's banner, allow
-list or not, until the firewall was turned off at the screen; `softwareupdated` cannot be
-booted out while System Integrity Protection is on (launchctl exit 150), so it is disabled
-for the next boot and still present in the first idle reading; and the SSH access group
-nests `admin` by GUID on a fresh install, which `dseditgroup` removes by name only. The
-firewall's list is not three entries but fourteen: macOS keeps its own built-in software
-there (`sshd-session`, `rapportd`, `sharingd`, `smbd`, `cupsd` and the like) whatever is
-removed, so what a prepared node exposes is settled by the services being off and read by
-the port scan, not by that list. A full TCP scan from the laptop found three ports open:
-22, the server's 8081 while the daemon serves, and one Apple built-in listener on a high
-random port (63198, a root-owned system daemon), which is left alone by decision; a password
-login is refused with `Permission denied (publickey)`. With
-every lever applied and iCloud still signed in, the node idled at 2.60 GB anonymous and
-1.93 GB wired at the login window, against 3.98 GB and 2.05 GB before any lever.
-
-**A dedicated node serves from two LaunchDaemons** (0056, `scripts/node/`):
-`com.localcode.gpucap` applies the wired cap as root, since the sysctl needs root and no
-raise survives a reboot, and `com.localcode.serve` runs `scripts/node/serve.sh` on
-`config/node.env` as the serving user with `HOST=0.0.0.0`. `scripts/node/install.sh`
-substitutes the checkout, the serving user and the machine file into the plists and
-bootstraps them,
-refusing unless `LOCALCODE_NODE=1` and refusing a value `sed` or XML would read as syntax.
-**Root runs only root-owned files.** The cap runs as root, so it runs copies `install.sh`
-puts in `/usr/local/libexec/localcode`, root:wheel, in the repository's layout: `cap.sh` with
-the `lib.sh`, `gpuraise.sh` and `gpulimit.sh` it sources and execs, and the machine file,
-which its plist names by its copy. The plist names neither the checkout nor a working
-directory, and pins `PATH` to `/usr/bin:/bin:/usr/sbin:/sbin`, since anything running as the
-owner could rewrite a file there and be run as root at the next boot. Stock sudoers here
-sets no `secure_path`, so sudo keeps the owner's PATH: every script root runs, `install.sh` and `prepare.sh` among them, names `/bin/bash` and sets the
-system PATH as its first statement; a test may put stubs first through `LOCALCODE_TEST_PATH`,
-which none honours as root. `prepare.sh` finds Homebrew's binaries with `command -v` run as
-the serving user, so no Homebrew code runs as root. Root's python is `/usr/bin/env -i
-/usr/bin/python3 -I` with its values as arguments, because Apple's python3 is a shim that
-`DEVELOPER_DIR` redirects. `install.sh` reads each file it copies, the machine file and the
-plist templates once, as the uid in `SUDO_UID` (a number, not 0, and `SUDO_USER`'s own), into
-a directory only root can enter, checks those bytes, renders the plists in one pass so no
-substituted value is substituted again, and renames the tree into place under a lock beside
-it; a tree an interrupted install left is removed and rebuilt. Every directory above the
-copies and the logs must be root's, writable by nobody else by mode or ACL, with a readable
-ACL, and not a symlink, or `install.sh` refuses; a group-writable `/Library/Logs` is refused
-too, since launchd reopens each log by path at every launch. The serving user must not be
-uid 0. `--cap-only` installs the cap's daemon alone, for a Mac that serves on demand. A
-reserve that is not a whole number from 0 to 1024 GiB is refused by `install.sh` and again by
-`cap.sh` and `reserve_gb`, because bash arithmetic runs a command substitution
-inside an array subscript; `reserve_gb` returns plain decimal. A pull reaches root only when
-`install.sh` is run again, and the cap picks a new copy up at the next boot. The server runs
-as the serving user, from the checkout, which that user may already write.
-`/Library/Logs/localcode` is root's: `gpucap.log` is a fresh file every install, `serve.log`
-is the one file the serving user owns, and a directory anybody else could change is renamed aside, after which the serving daemon is reloaded once so a running
-server writes to the new log. `LOCALCODE_TEST_ROOT` runs `install.sh` without root, writing
-everything under that directory and touching no launchd, and is refused under root;
-`scripts/install_test.go` checks what that run writes. CI runs Linux, so those tests run
-only on a Mac.
-`stop.sh` stops the server whenever the daemon is loaded, since a daemon between restart
-attempts has no process to find.
-
-**The serving daemon is gated on a switch file** (0061): `serve.on` under
-`~/.local/state/localcode` in the serving user's home. Its `KeepAlive` is `PathState` over
-that file and nothing else, so launchd holds the server up while the file exists and leaves
-it down while it does not — stopping the node is removing a file its own user owns, which
-needs no root, and the switch survives a reboot. `SuccessfulExit` left when `PathState`
-arrived: launchd ORs the keys under `KeepAlive`, and a server killed on purpose would be
-restarted as a failure. `KeepAlive` also implies a speculative launch at load, and launchd
-does make it: rebooted on 2026-09-19 with the switch absent, the node's job ran once
-(`runs = 1`, exit 0) and was not run again. `scripts/node/serve.sh` is what makes that launch
-harmless: it execs `scripts/serve.sh config/node.env` when the switch is there and exits 0
-when it is not, so the node came up not serving.
-`install.sh` creates the switch as the serving user on a first install only — no installed
-plist, or one that predates the switch — so an upgrade does not restart a node that was
-stopped on purpose. **A machine's own serving settings live beside the switch and not in a
-commit**: the wrapper applies `~/.config/localcode/serve.env` over `config/node.env`, writes
-the merged file to `~/.local/state/localcode/serving.env` and serves that, so the repository
-holds defaults, a raised context is one machine's state, and what is served is one file the
-banner names. Measurement scripts start `scripts/serve.sh` directly and see no override.
-
-**The node is stopped and started from the laptop, with no password.** `stop_server` removes
-the switch when the installed plist names it and keeps the bootout, which needs root, for a
-node whose plist predates it; the wait for the memory back is unchanged either way.
-`localcode serve` on a machine whose serving daemon is loaded creates the switch and waits
-for health, rather than starting a second server against a port launchd's own already holds.
-`localcode stop` and `localcode serve` against an endpoint that is not this machine's run
+**The node is stopped and started from the laptop, with no password.** `localcode stop` and
+`localcode start` against an endpoint that is not this machine's run
 `~/.local/bin/localcode` on the machine named in `~/.config/localcode/ssh`, one line of
 `user@host`, over `ssh -o BatchMode=yes` so a missing key is an error and never a prompt;
-with no such file they refuse and name it. The launcher is named by path because the
-non-login shell ssh runs a command in reads no `~/.zprofile`. A destination is written down
-rather than inferred from the endpoint's host: naming it is the owner saying that machine is
-theirs to stop. `EnvFromFile` applies `~/.config/localcode/claude-code.env` over the
-committed harness file, last entry winning, so the output cap a machine drives with is its
-own and the repository holds defaults. On 2026-09-22 a session on the node retried one
-`Write` five times at five minutes each because the file's JSON ran past the 8,192-token cap
-and the truncated call could not be parsed; the context it had did not matter.
-`serve` refuses a `-config` where the daemon or another machine serves, since
-the daemon serves `config/node.env` alone and a "server ready" would otherwise label a
-measurement with a config that never loaded. Driven on the node from the laptop on 2026-09-19 with no
-password typed: `serve` created the switch and the model answered at 49,152 within 5 s from
-a warm page cache; `stop` returned in under 4 s with the process gone, and seven status reads
-over the next minute found no server, no restart and wired memory back at 1.4 GB; the node
-was then rebooted stopped and came up not serving. The reboot itself and `install.sh` are
-the owner's, under `sudo`. **`cap.sh` and most scripts here source `scripts/lib.sh` under `set -u`, and a
-LaunchDaemon run as root has no `HOME`**: a default that read `$HOME` bare ended `cap.sh` at
-that boot and left the node at Metal's derived cap until it was fixed, which no test or
-review had caught and a test now holds. **`install.sh` creates the switch before it writes
-any plist**, because a run that wrote the new plist and then failed at the bootstrap left a
-rerun reading the node as already installed, and a node with no switch does not serve; it
-also waits up to 30 s for a booted-out service to be gone before bootstrapping over it.
+with no such file they refuse and name it. There the launcher starts and stops the server
+itself, through `scripts/serve.sh` and `scripts/stop.sh`, and the wait for the memory back is
+`stop_server`'s. The launcher is named by path because the non-login shell ssh runs a command
+in reads no `~/.zprofile`. A destination is written down rather than inferred from the
+endpoint's host: naming it is the owner saying that machine is theirs to stop. `EnvFromFile`
+applies `~/.config/localcode/claude-code.env` over the committed harness file, last entry
+winning, so the output cap a machine drives with is its own and the repository holds
+defaults. On 2026-09-22 a session on the node retried one `Write` five times at five minutes
+each because the file's JSON ran past the 8,192-token cap and the truncated call could not be
+parsed; the context it had did not matter. `start` refuses a `-config` where another machine
+serves, since that machine's own `SERVE_CONFIG` decides and a "server ready" would otherwise
+label a measurement with a config that never loaded. Driven on the node from the laptop on
+2026-09-19 with no password typed, then through 0061's since-removed serving daemon: the model
+answered at 49,152 within 5 s from a warm page cache, and `stop` returned in under 4 s with
+the process gone and wired memory back at 1.4 GB within the minute.
 
 **A config may also drop the projector and pin the weights.** `NO_MMPROJ=1` passes
 `--no-mmproj`, which keeps `-hf` from loading the 888 MB multimodal projector a text-only
@@ -486,10 +397,12 @@ ingest-time budget. It reports **which of memory or time binds**, which is the l
 whole question.
 
 That reserve is `reserve_gb` in the machine file `MACHINE` names, default
-`config/machine.json` and 8 GiB on this laptop; `scripts/gpuraise.sh` refuses a raise that
-leaves the system under the same number, and `RESERVE_GB` in the environment still wins over
-the file. It is a judgement about what else runs on the machine, not a reading, which is why
-a machine that only serves declares its own.
+`config/machine.json` and 8 GiB on this laptop; the node's GPU wired limit, 30,720 MiB, is
+its total less its own 6 GiB, and `RESERVE_GB` in the environment still wins over the file.
+It is a judgement about what else runs on the machine, not a reading, which is why a machine
+that only serves declares its own. `reserve_gb` takes a whole number of GiB from 0 to 1024
+and nothing else, and returns plain decimal, because bash arithmetic runs a command
+substitution inside an array subscript.
 
 **The readings those scripts take off the machine are per platform, and each has one home
 in `scripts/lib.sh`**: total memory is `sysctl hw.memsize` on macOS and `/proc/meminfo`'s
@@ -527,7 +440,7 @@ does not care how much memory is spare.
 
 Everything in this subsection is read on the dedicated node — Mac17,6, M5 Max, 36 GB,
 macOS 26.5.2 — at the login window with nobody logged in, the GPU wired cap raised to
-30,720 MiB by `com.localcode.gpucap`, and the serving daemon's own server stopped. The
+30,720 MiB by the cap daemon of the time, and its serving daemon's server stopped. The
 figures above are a 32 GB M2 Max at the cap Metal derives there. **Nothing here may be read
 across the two machines without the caveat under the matched rungs**, and the headroom
 columns are against different ceilings — 30.0 GB here against 21.33 GiB there.
@@ -1435,7 +1348,7 @@ from disk a row at a time (`LLAMA_ARG_LAZY_MODE`), so 22 of the file's 33 GB are
 
 Qwen3.8 on this machine took 690 s at 131,072, logged out. A full 262,144 peaks above the
 28.1 GB Metal derives and served there once regardless; the config asks for the raised cap,
-30,720 MiB, which `install.sh --cap-only` keeps (0071).
+30,720 MiB, which mac-iac's daemon sets at every boot (0071, 0077).
 
 **The prompt cache is what swaps, not the context.** At llama.cpp's defaults, 8 GiB and 32
 checkpoints, nine unrelated prompts put the Mac 1.7 GB into swap. At 1 GiB none, but a
@@ -1627,7 +1540,7 @@ does not fit.** Screened at 24,576 MiB the `Optimized-Speed-FP16` checkpoint ans
 44,236-token prompt at 49,152, where at the derived cap it errored — but it peaks at 26,089
 and 26,302 MiB across two runs and swaps both times, so both rows are `void_swapped` and are
 read for the peak rather than for a verdict they do not carry. Admitting it needs a cap above
-26,302 MiB, which leaves the system under 6.3 GiB and `scripts/gpuraise.sh` refuses. **What
+26,302 MiB, which leaves the system under 6.3 GiB, below this laptop's 8 GiB reserve. **What
 excludes it here is the reserve, not the absence of a route.** Its peak arrives during the
 fill and not the load — 21.0–21.2 GiB wired once loaded, either run — because it allocates KV
 per request, so a cap does not bound it the way it bounds llama.cpp.
@@ -1975,8 +1888,8 @@ real-work chain ran 140 calls without it and no session repeated itself to a tim
 call budget. Thinking has to be held off at the harness, because the server
 has no switch for it. It reports no server-side rates; 0060 also held that it reports no
 build or served config and leaves 0.25 GB free, and 0062 superseded both: the scorer reads
-them from `/status`, and the free figure was file cache at normal pressure. And the daemon, `stop_server` and `status`
-all name llama.cpp. None of those is a measurement against it. What was measured is one
+them from `/status`, and the free figure was file cache at normal pressure. And `stop_server` and `status`
+name llama.cpp. None of those is a measurement against it. What was measured is one
 fixture and three chains an arm: decode and prefill are faster on every row, a chain is
 faster on the mean only with thinking held off and slower without, pass rate reads 68/81
 against 71/81 and does not separate them, and the first sight of a prompt whose prefix

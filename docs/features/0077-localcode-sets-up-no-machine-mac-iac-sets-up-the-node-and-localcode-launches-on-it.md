@@ -45,7 +45,7 @@ Files: `scripts/node/`, `scripts/gpuraise.sh`, `scripts/install_test.go`, `scrip
 - [x] `scripts/node/`, `scripts/gpuraise.sh` and `scripts/install_test.go` are gone, and the
       launcher and `scripts/lib.sh` start and stop the server with no daemon switch, covered by
       their tests
-- [ ] README, TECH and `scripts/README.md` say mac-iac sets up a node and localcode launches on
+- [x] README, TECH and `scripts/README.md` say mac-iac sets up a node and localcode launches on
       it, with the command that removes a leftover localcode daemon
 - [ ] The node's `com.localcode.gpucap` is removed, and after a restart its GPU limit is still
       30,720 MiB from mac-iac's daemon and `localcode start` serves

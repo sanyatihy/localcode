@@ -49,8 +49,7 @@ has moved past the staged revision would be downloaded and served instead.
 
 [`config/splash-27b.env`](config/splash-27b.env) is the single source of truth for how a
 measurement was produced, and `serve.sh` adds no flags of its own. It holds Splash to the
-same 49,152-token window and the same 30,720 MiB ceiling `scripts/node/cap.sh` applies to
-llama.cpp, so the pair differs by the runtime rather than by what each was allowed.
+same 49,152-token window and the same 30,720 MiB ceiling the node holds llama.cpp to, so the pair differs by the runtime rather than by what each was allowed.
 
 `HOST` and `PORT` in that file are not flags. `splash serve` has neither: its launcher binds
 `127.0.0.1:8000` and refuses to start when anything else owns that address. They are

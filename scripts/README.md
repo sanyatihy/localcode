@@ -31,6 +31,10 @@ All run under `bash` via shebang, from the repo root, and write their rows to
 | [`promptwall.sh`](promptwall.sh) | find where Claude Code refuses a prompt against the context it was declared, by padding one to an exact token count and reading whether it was sent |
 | [`claude-code-settings.sh`](claude-code-settings.sh) | generate the project-scoped settings file the editor extension reads |
 
+None of them sets up a machine. mac-iac (`sanyatihy/mac-iac`, its feature 0044) sets up the
+serving node, the GPU wired limit at boot included, and localcode launches on it: `serve.sh`
+and `stop.sh` start and stop its server as they do on any Mac, with no daemon to defer to.
+
 Three of them take the machine's own answer rather than a list somebody typed:
 
     ./scripts/ladder.sh                                  # every rung rungs.sh derives, at the base KV type
