@@ -32,7 +32,10 @@ type Opened struct {
 	Args     []string
 	Env      []string
 	Writable []string
-	Hidden   []string // names of the owner's variables the harness is not given
+	// OnPath are folders under Writable the harness puts first on its commands' PATH, which a
+	// sandbox has to keep unwritable, or a command placed there would run before the guard's.
+	OnPath []string
+	Hidden []string // names of the owner's variables the harness is not given
 }
 
 // Session is how one harness is opened. Briefing is text for its system prompt, empty for
@@ -172,7 +175,8 @@ func openPi(s Session) (Opened, error) {
 	if s.Briefing != "" {
 		args = append(args, "--append-system-prompt", s.Briefing)
 	}
-	return Opened{Args: args, Env: env, Writable: homeDirs(".pi")}, nil
+	// Pi puts ~/.pi/agent/bin first on its shell's PATH (1.11.0).
+	return Opened{Args: args, Env: env, Writable: homeDirs(".pi"), OnPath: homeDirs(".pi/agent/bin")}, nil
 }
 
 func openCodex(s Session) (Opened, error) {

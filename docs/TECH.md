@@ -2609,7 +2609,11 @@ all complete under it.
 `git checkout --`, `git restore` without `--staged` (or with `--worktree`), `git stash drop` and
 `clear`, `git worktree remove`, `sudo`, `launchctl`, `rm` both recursive and forced however
 spelt, and `kill`, `pkill` and `killall`. Docker is not on it: the owner's agents run containers.
-Global options are read past, so `git -C dir push` is `git push`. The launcher links its own
+Global options are read past, so `git -C dir push` is `git push`, and a long option counts
+abbreviated, as git takes it: `--har` is `--hard`. Of `rm`'s `-f` and `-i` the later wins, as
+`rm` reads them, so `rm -rfi` asks and runs. Pi puts `~/.pi/agent/bin` first on its shell's
+`PATH`, so the profile keeps that folder unwritable, and each launch writes a profile of its own,
+so two sessions in one repository cannot read each other's network rule. The launcher links its own
 binary under `git`, `sudo`, `launchctl`, `rm`, `kill`, `pkill` and `killall` in
 `~/.local/state/localcode/guard/` and puts that first on the harness's `PATH`; run by one of
 those names it refuses a listed form, naming it and `-unconfined`, and execs the next command

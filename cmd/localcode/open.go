@@ -116,7 +116,7 @@ func confine(h harness.Opened, cwd string, net bool) (harness.Opened, error) {
 		return h, err
 	}
 	h.Env = withPathFirst(h.Env, guard)
-	profile, err := writeSandboxProfile(state, cwd, net, h.Writable)
+	profile, err := writeSandboxProfile(state, cwd, net, h.Writable, h.OnPath)
 	if err != nil {
 		return h, err
 	}

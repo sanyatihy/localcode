@@ -63,6 +63,9 @@ Files: `cmd/localcode`, `internal/harness`, `harness/README.md`, `README.md`, `d
       keychain, or TECH records which it can and why that stays
 - [x] Review: Docker stays reachable and leaves the list, and `rm` both recursive and forced,
       `kill`, `pkill` and `killall` join it
+- [x] Review: abbreviated git options and `rm`'s later `-i` are read as git and `rm` read them,
+      Pi's own PATH folder is unwritable, each launch writes its own profile, and a wrapper
+      passes over a command it cannot run
 - [x] README and TECH describe the defaults, the list and the ways out
 
 ## Log

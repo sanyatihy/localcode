@@ -796,7 +796,7 @@ func deniedRead(home string) []string {
 // Every path is resolved first. On macOS /var, /tmp and /etc are symlinks into /private
 // and seatbelt matches the resolved path, so an unresolved TMPDIR denies every compiler
 // that uses one while appearing to allow it.
-func writeSandboxProfile(state, cwd string, net bool, agentState []string) (string, error) {
+func writeSandboxProfile(state, cwd string, net bool, agentState, onPath []string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("no home directory: %w", err)
@@ -893,9 +893,31 @@ func writeSandboxProfile(state, cwd string, net bool, agentState []string) (stri
 		self = resolved
 	}
 	fmt.Fprintf(&b, "(deny file-write* (subpath %s) (literal %s))\n", sbplString(guard), sbplString(self))
+	// And the folders the harness itself puts first on PATH, where a command written would run
+	// before the guard's.
+	for _, p := range onPath {
+		fmt.Fprintf(&b, "(deny file-write* (subpath %s))\n", sbplString(resolvedOrSelf(p)))
+	}
 
-	path := filepath.Join(state, "sandbox.sb")
-	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+	// A file of this launch's own: two sessions in one repository at once, one -offline, would
+	// otherwise read each other's network rule. Profiles a day old are no session's any more.
+	if old, err := filepath.Glob(filepath.Join(state, "sandbox-*.sb")); err == nil {
+		for _, p := range old {
+			if info, err := os.Stat(p); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	f, err := os.CreateTemp(state, "sandbox-*.sb")
+	if err != nil {
+		return "", fmt.Errorf("could not write a sandbox profile in %s: %w", state, err)
+	}
+	path := f.Name()
+	if _, err := f.WriteString(b.String()); err != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("could not write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
 		return "", fmt.Errorf("could not write %s: %w", path, err)
 	}
 	return path, nil
@@ -1183,4 +1205,13 @@ func sandboxBriefing(cwd string) string {
 		"If a write fails with `operation not permitted` on a path outside those, " +
 		"do not work around it: report the path, and tell the user it is allowed by " +
 		"adding that path to " + cfg + "."
+}
+
+// resolvedOrSelf is a path with its links resolved, or as given where it does not exist yet:
+// seatbelt matches the path a write resolves to.
+func resolvedOrSelf(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
 }

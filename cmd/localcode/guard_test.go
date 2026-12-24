@@ -126,7 +126,7 @@ func TestTheProfileDeniesWritingTheWrappersLast(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".config", "localcode", "writable"), []byte("~/.local\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), true, nil)
+	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestSandboxRefusesAWriteToTheWrappers(t *testing.T) {
 		t.Fatal(err)
 	}
 	cwd := t.TempDir()
-	profile, err := writeSandboxProfile(t.TempDir(), cwd, true, nil)
+	profile, err := writeSandboxProfile(t.TempDir(), cwd, true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestSandboxRefusesTheAgentsSocketAndKeepsDockers(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", agent)
 	cwd := filepath.Join(home, "repo")
 	for _, network := range []bool{true, false} {
-		profile, err := writeSandboxProfile(t.TempDir(), cwd, network, nil)
+		profile, err := writeSandboxProfile(t.TempDir(), cwd, network, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

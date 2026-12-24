@@ -131,7 +131,17 @@ func options(rest []string) []string {
 }
 
 func hasOption(name string) func([]string) bool {
-	return func(rest []string) bool { return slices.Contains(options(rest), name) }
+	return func(rest []string) bool { return slices.ContainsFunc(options(rest), longOption(name)) }
+}
+
+// longOption matches a long option as written or abbreviated, since git takes any prefix of
+// one that no other option shares: `--har` is `--hard`. Four characters and up, which is where
+// the options this list reads stop sharing one.
+func longOption(name string) func(string) bool {
+	return func(a string) bool {
+		a, _, _ = strings.Cut(a, "=")
+		return a == name || (len(a) >= 4 && strings.HasPrefix(a, "--") && strings.HasPrefix(name, a))
+	}
 }
 
 func hasWord(word string) func([]string) bool {
@@ -139,18 +149,35 @@ func hasWord(word string) func([]string) bool {
 }
 
 // recursiveAndForced reports whether an rm both recurses and forces, however the options are
-// spelt: -rf, -fR, -r -f, --recursive --force, before any `--`.
+// spelt: -rf, -fR, -r -f, --recursive --force, before any `--`. Of -f and -i the later wins, as
+// rm reads them, so `rm -rfi` asks and is not refused. GNU's long options are taken from three
+// characters, where they stop sharing a prefix.
 func recursiveAndForced(rest []string) bool {
 	recursive, forced := false, false
+	long := func(a, name string) bool { return len(a) >= 3 && strings.HasPrefix(name, a) }
 	for _, a := range options(rest) {
 		switch {
-		case a == "--recursive":
-			recursive = true
-		case a == "--force":
-			forced = true
-		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
-			recursive = recursive || strings.ContainsAny(a, "rR")
-			forced = forced || strings.Contains(a, "f")
+		case strings.HasPrefix(a, "--"):
+			a, _, _ = strings.Cut(a, "=")
+			switch {
+			case long(a, "--recursive"):
+				recursive = true
+			case long(a, "--force"):
+				forced = true
+			case long(a, "--interactive"):
+				forced = false
+			}
+		case strings.HasPrefix(a, "-"):
+			for _, c := range a[1:] {
+				switch c {
+				case 'r', 'R':
+					recursive = true
+				case 'f':
+					forced = true
+				case 'i':
+					forced = false
+				}
+			}
 		}
 	}
 	return recursive && forced
@@ -164,12 +191,14 @@ func restoresWorktree(rest []string) bool {
 	for i := 0; i < len(opts); i++ {
 		a := opts[i]
 		switch {
-		case a == "--staged":
+		case longOption("--staged")(a):
 			staged = true
-		case a == "--worktree":
+		case longOption("--worktree")(a):
 			worktree = true
-		case a == "--source":
-			i++ // its value
+		case longOption("--source")(a):
+			if !strings.Contains(a, "=") {
+				i++ // its value
+			}
 		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
 			// A cluster of short options, as in -SW. An s takes the rest, or the next word,
 			// as the tree to restore from.

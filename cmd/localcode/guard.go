@@ -111,7 +111,9 @@ func realCommand(name string) (string, error) {
 		}
 		p := filepath.Join(dir, name)
 		info, err := os.Stat(p)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || os.SameFile(info, me) {
+		// Access, not the mode bits: an executable bit this user does not hold is one exec
+		// would fail on, where the next on PATH may run.
+		if err != nil || info.IsDir() || syscall.Access(p, 1) != nil || os.SameFile(info, me) {
 			continue
 		}
 		return p, nil

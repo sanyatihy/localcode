@@ -221,7 +221,7 @@ func TestScriptPassesTheExitCodeThrough(t *testing.T) {
 
 func TestSandboxProfileConfinesWritesAndLeavesOrdinaryReadsAlone(t *testing.T) {
 	state, cwd := t.TempDir(), t.TempDir()
-	path, err := writeSandboxProfile(state, cwd, false, nil)
+	path, err := writeSandboxProfile(state, cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestSandboxProfileMakesTheAgentStateDirectoryItAllows(t *testing.T) {
 	state, cwd := t.TempDir(), t.TempDir()
 	agentState := filepath.Join(t.TempDir(), "never-run", "config")
 
-	path, err := writeSandboxProfile(state, cwd, false, []string{agentState})
+	path, err := writeSandboxProfile(state, cwd, false, []string{agentState}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestSandboxProfileDeniesReadingTheCredentialRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestSandboxRefusesToReadACredentialRoot(t *testing.T) {
 	if err := os.WriteFile(ordinary, []byte("source"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil)
+	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestSandboxRefusesToReadTheShellsStartupFileOrWhatItLinksTo(t *testing.T) {
 	if err := os.WriteFile(beside, []byte("set nu"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	profile, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestSandboxRefusesAWriteOutsideTheWorkingDirectory(t *testing.T) {
 		t.Skip("no seatbelt on this platform")
 	}
 	state, cwd := t.TempDir(), t.TempDir()
-	profile, err := writeSandboxProfile(state, cwd, false, nil)
+	profile, err := writeSandboxProfile(state, cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +542,7 @@ func TestSandboxAllowsLoopbackAndRefusesTheInternet(t *testing.T) {
 	defer srv.Close()
 
 	state, cwd := t.TempDir(), t.TempDir()
-	profile, err := writeSandboxProfile(state, cwd, false, nil)
+	profile, err := writeSandboxProfile(state, cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +565,7 @@ func TestSandboxAllowsLoopbackAndRefusesTheInternet(t *testing.T) {
 
 func TestTheNetworkIsOpenUnlessOffline(t *testing.T) {
 	state, cwd := t.TempDir(), t.TempDir()
-	path, err := writeSandboxProfile(state, cwd, true, nil)
+	path, err := writeSandboxProfile(state, cwd, true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +604,7 @@ func TestSandboxAllowsAWorktreeBesideTheRepositoryAndNothingElseBesideIt(t *test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(parent)) })
-	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil)
+	profile, err := writeSandboxProfile(t.TempDir(), cwd, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -890,7 +890,7 @@ func TestStatusReportsWhereTheEndpointCameFrom(t *testing.T) {
 // in network address`, exit 65, before the session starts — so a model on another machine
 // is reached through this one's loopback and the boundary is the same one either way.
 func TestTheProfileAdmitsLoopbackAndNamesNoHost(t *testing.T) {
-	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil)
+	path, err := writeSandboxProfile(t.TempDir(), t.TempDir(), false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
