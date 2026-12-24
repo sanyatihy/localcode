@@ -44,7 +44,7 @@ func TestEachHarnessIsPointedAtTheServedModelWithTheUsersArgumentsLast(t *testin
 		name string
 		want []string // somewhere in the arguments or the environment
 	}{
-		{"claude", []string{"ANTHROPIC_BASE_URL=", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=12288", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=36864", "ANTHROPIC_MODEL=", "--disallowedTools=WebSearch", "mcp.exa.ai"}},
+		{"claude", []string{"ANTHROPIC_BASE_URL=", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=12288", "CLAUDE_CODE_MAX_CONTEXT_TOKENS=36864", "ANTHROPIC_MODEL=", "--disallowedTools=WebSearch", "--permission-mode=acceptEdits", "mcp.exa.ai"}},
 		{"pi", []string{"LOCALCODE_ENDPOINT=", "LOCALCODE_CONTEXT=49152", "served.js", "--provider", "LOCALCODE_SEARCH="}},
 		{"codex", []string{"model_provider=", "/v1", "model_context_window=49152"}},
 	} {

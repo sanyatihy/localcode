@@ -82,3 +82,41 @@ func TestClaudeIsGivenAQuarterOfTheContextForAReply(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code opens in accept-edits mode unless the user names a mode, in either spelling or
+// by skipping permissions, and then theirs is the only one it is given.
+func TestClaudeOpensInAcceptEditsModeUnlessTheUserNamesOne(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(ClaudeCodeEnvFile(root)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ClaudeCodeEnvFile(root), []byte("ANTHROPIC_AUTH_TOKEN=\"local\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func() string) { LocalEnvFile = f }(LocalEnvFile)
+	LocalEnvFile = func() string { return "" }
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	s := Session{Root: root, Served: Served{Endpoint: "http://127.0.0.1:8081", Model: "m", Context: 49152}}
+	for _, tc := range []struct {
+		own  []string
+		want bool
+	}{
+		{nil, true},
+		{[]string{"-p", "the --permission-mode flag"}, true},
+		{[]string{"--permission-mode", "plan"}, false},
+		{[]string{"--permission-mode=default"}, false},
+		{[]string{"--dangerously-skip-permissions"}, false},
+	} {
+		o, err := Open("claude", s, tc.own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(o.Args, "--permission-mode=acceptEdits"); got != tc.want {
+			t.Errorf("%q: accept-edits given %v, want %v (%q)", tc.own, got, tc.want, o.Args)
+		}
+	}
+}

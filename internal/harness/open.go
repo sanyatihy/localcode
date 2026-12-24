@@ -45,6 +45,7 @@ type Session struct {
 	Confined bool
 
 	parent []string // the owner's environment less what looks like a credential
+	own    []string // the user's own arguments, which an opener reads and never changes
 }
 
 var openers = map[string]func(Session) (Opened, error){
@@ -74,6 +75,7 @@ func Open(name string, s Session, args []string) (Opened, error) {
 	}
 	var hidden []string
 	s.parent, hidden = WithoutSecrets(os.Environ())
+	s.own = args
 	o, err := open(s)
 	if err != nil {
 		return Opened{}, err
@@ -123,7 +125,21 @@ func openClaude(s Session) (Opened, error) {
 	if s.Briefing != "" {
 		args = append(args, "--append-system-prompt="+s.Briefing)
 	}
+	if !namesPermissionMode(s.own) {
+		// Auto mode's check runs on Anthropic's side and never reaches a local model, so it
+		// refuses every action, and the default mode asks before every edit.
+		args = append(args, "--permission-mode=acceptEdits")
+	}
 	return Opened{Args: args, Env: env, Writable: homeDirs(".claude")}, nil
+}
+
+// namesPermissionMode reports whether the user chose Claude Code's mode themselves, in
+// either spelling of the flag or by skipping permissions, which is a mode of its own.
+func namesPermissionMode(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--permission-mode" || strings.HasPrefix(a, "--permission-mode=") ||
+			a == "--dangerously-skip-permissions"
+	})
 }
 
 // qwen4Effort is the reasoning effort every harness asks Qwen4 for, the one the node serves by
