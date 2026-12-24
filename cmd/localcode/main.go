@@ -149,8 +149,8 @@ func run(argv []string) (int, error) {
 	case name == "status":
 		return status(os.Stdout, server, from)
 	case name == "serve":
-		// Whether -config was typed, and not what the machine's own default filled in: the
-		// serving daemon refuses a config somebody asked for, not one always run here.
+		// Whether -config was typed, and not what the machine's own default filled in: another
+		// machine's server refuses a config somebody asked for, not one always run here.
 		return serveServer(o.checkout, server, o.config, o.configGiven)
 	case name == "start":
 		return startServer(o.checkout, server, o.config, o.configGiven)
@@ -546,23 +546,6 @@ func script(checkoutFlag, name string, args ...string) (int, error) {
 	return 0, nil
 }
 
-// serveSwitch is the file the node's serving daemon is gated on (0061). Its directory is
-// the state directory this binary already owns, which is the one scripts/node/install.sh
-// writes into the plist as the serving user's home.
-func serveSwitch() (string, error) {
-	dir, err := stateDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "serve.on"), nil
-}
-
-// serveDaemonLoaded reports whether launchd holds this machine's server (0056). A var so a
-// test can answer without launchctl, which answers about the machine the test runs on.
-var serveDaemonLoaded = func() bool {
-	return exec.Command("launchctl", "print", "system/com.localcode.serve").Run() == nil
-}
-
 // remoteConfigRefused refuses a config for a model another machine serves: that machine's own
 // SERVE_CONFIG decides, and a flag typed here would be dropped on the way without a word.
 func remoteConfigRefused(config string) error {
@@ -570,16 +553,14 @@ func remoteConfigRefused(config string) error {
 		"its own, from SERVE_CONFIG in its ~/.config/localcode/localcode.env", config)
 }
 
-// serveServer starts the server the endpoint is served by. Where the serving daemon is
-// loaded the server is launchd's to start: a second one from here would find the port taken
-// and load 17 GB for nothing, so what this does is create the switch and wait for the
-// daemon's own server to answer. A remote endpoint is started where it serves.
+// serveServer starts the server the endpoint is served by: in the foreground where it is
+// served here, and in the background on the machine that serves it otherwise.
 func serveServer(checkoutFlag, endpoint, config string, configGiven bool) (int, error) {
 	here, err := loopback(endpoint)
 	if err != nil {
 		return 2, err
 	}
-	if here && !serveDaemonLoaded() {
+	if here {
 		return script(checkoutFlag, "serve.sh", config)
 	}
 	return startServer(checkoutFlag, endpoint, config, configGiven)
@@ -592,7 +573,7 @@ func startServer(checkoutFlag, endpoint, config string, configGiven bool) (int, 
 	if err != nil {
 		return 2, err
 	}
-	if here && !serveDaemonLoaded() {
+	if here {
 		root, err := resolveCheckout(checkoutFlag)
 		if err != nil {
 			return 2, err
@@ -602,38 +583,12 @@ func startServer(checkoutFlag, endpoint, config string, configGiven bool) (int, 
 		}
 		return 0, nil
 	}
-	if !here {
-		if configGiven {
-			return 2, remoteConfigRefused(config)
-		}
-		if err := ensureServer("", endpoint, config, false, false); err != nil {
-			return 2, err
-		}
-		return 0, nil
-	}
-	// The daemon serves the one config its plist names. Refused rather than ignored: a
-	// "server ready" after `-config` reads as that config serving, and a measurement would
-	// carry the wrong label.
 	if configGiven {
-		return 2, fmt.Errorf("-config %s cannot be honoured: the serving daemon serves "+
-			"config/node.env and nothing else. Stop it and run scripts/serve.sh there to serve another", config)
+		return 2, remoteConfigRefused(config)
 	}
-	path, err := serveSwitch()
-	if err != nil {
+	if err := ensureServer("", endpoint, config, false, false); err != nil {
 		return 2, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return 2, fmt.Errorf("could not make %s: %w", filepath.Dir(path), err)
-	}
-	// Empty: launchd's PathState asks whether the file is there and reads nothing in it.
-	if err := os.WriteFile(path, nil, 0o644); err != nil {
-		return 2, fmt.Errorf("could not create %s: %w", path, err)
-	}
-	fmt.Fprintf(os.Stderr, "the serving daemon has this machine: created %s\n", path)
-	if err := waitHealthy(endpoint, 20*time.Minute, nil); err != nil {
-		return 2, err
-	}
-	fmt.Fprintln(os.Stderr, "server ready")
 	return 0, nil
 }
 

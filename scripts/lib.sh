@@ -23,53 +23,12 @@ HEALTH_GRACE="${HEALTH_GRACE:-20}"
 # command line is just the Python binary — and is tracked by pid instead.
 server_alive() { pgrep -f "$PROC" >/dev/null; }
 
-# SERVE_DAEMON is the node's serving LaunchDaemon (0056). On any other machine it is loaded
-# nowhere, and serve_daemon_loaded answers no.
-SERVE_DAEMON="${SERVE_DAEMON:-com.localcode.serve}"
-serve_daemon_loaded() { launchctl print "system/$SERVE_DAEMON" >/dev/null 2>&1; }
-
-# SERVE_SWITCH is the file that daemon is gated on (0061). launchd's KeepAlive PathState
-# holds the server up while it exists and leaves it down while it does not, so starting and
-# stopping are a file the serving user owns rather than a bootout needing root. The same path
-# is written into the plist, where scripts/node/install.sh substitutes this user's home.
-#
-# ${HOME:-}: launchd runs the cap daemon as root with no HOME at all, and every script here
-# sources this file under `set -u`. The first boot on this line left the node uncapped.
-SERVE_SWITCH="${SERVE_SWITCH:-${HOME:-}/.local/state/localcode/serve.on}"
-
-# Which route stops that daemon, read from the plist that is installed rather than from the
-# switch itself: a switched node with the server already stopped has no switch either, and
-# a stop that asked for root there would refuse the second time it was run.
-#
-# The path comes out of the plist too, not out of $HOME: under sudo HOME can be root's, and a
-# stop that missed the switch would boot the daemon out and leave the node set to serve again
-# at the next boot.
-SERVE_PLIST="${SERVE_PLIST:-/Library/LaunchDaemons/$SERVE_DAEMON.plist}"
-installed_switch() {
-  sed -n 's|.*<key>\(/[^<]*/serve\.on\)</key>.*|\1|p' "$SERVE_PLIST" 2>/dev/null | head -n 1
-}
-serve_daemon_switched() { [ -n "$(installed_switch)" ]; }
-
 # stop_server ends it and waits for the memory back. The trap: an 18 GB process does not
 # exit on a fixed sleep, and the next server binding while the old one still holds the port
 # measures the previous config under the next config's name.
 #
 # STOP_CMD gives a runtime with a stop command of its own the chance to use it first.
 stop_server() {
-  # On the node the server is a LaunchDaemon with KeepAlive, so a failed server is replaced
-  # and a stop has to end the service rather than the process. A switched daemon (0061) is
-  # ended by removing the file it is gated on, which the serving user owns; a plist that
-  # predates the switch still needs the bootout, and that needs root. When the bootout fails
-  # there is nothing useful left to do, and going on to pkill would report a stop that did
-  # not happen.
-  if serve_daemon_loaded; then
-    if serve_daemon_switched; then
-      rm -f "$(installed_switch)"
-    elif ! launchctl bootout "system/$SERVE_DAEMON" >/dev/null 2>&1; then
-      echo "stop_server: $SERVE_DAEMON is loaded and booting it out failed — run this under sudo" >&2
-      return 1
-    fi
-  fi
   if [ -n "${STOP_CMD:-}" ]; then eval "$STOP_CMD" >/dev/null 2>&1 || true; fi
   pkill -f "$PROC" 2>/dev/null || true
   local deadline=$((SECONDS + 90))
@@ -95,15 +54,14 @@ wait_healthy() {
 
 # reserve_gb prints what the system side keeps whatever the GPU is allowed, read from the
 # machine file MACHINE names. RESERVE_GB in the environment still wins, because the reserve is
-# a judgement about one machine's desk rather than a reading. Here rather than in each caller:
-# gpuraise.sh refuses a raise that goes under it and rungs.sh holds it back from the ladder,
-# and two answers to one number is how a node gets laddered on a laptop's desk.
+# a judgement about one machine's desk rather than a reading. rungs.sh holds it back from the
+# ladder.
 #
-# A whole number of GiB from 0 to 1024 and nothing else, checked twice: both callers do shell
-# arithmetic with it, the cap daemon as root, and bash arithmetic runs a command substitution
-# in an array subscript — a reserve of "PPID[$(cmd)]" would be cmd run as root. -I because a bare
-# -c imports from the working directory first, and env -i because Apple's python3 is a shim
-# that DEVELOPER_DIR and its like redirect.
+# A whole number of GiB from 0 to 1024 and nothing else, checked twice: the caller does shell
+# arithmetic with it, and bash arithmetic runs a command substitution in an array subscript —
+# a reserve of "PPID[$(cmd)]" would be cmd run. -I because a bare -c imports from the working
+# directory first, and env -i because Apple's python3 is a shim that DEVELOPER_DIR and its
+# like redirect.
 reserve_gb() {
   local r
   if [ -n "${RESERVE_GB:-}" ]; then

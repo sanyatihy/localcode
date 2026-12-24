@@ -23,7 +23,6 @@ All run under `bash` via shebang, from the repo root, and write their rows to
 | [`pair.sh`](pair.sh) | run a candidate and its baseline back to back on one machine state, then report the ratio; `CANDIDATE_SERVE` and `CANDIDATE_PORT` pair a runtime that is not llama.cpp |
 | [`prefixrun.sh`](prefixrun.sh) | walk one config through the prefix-cache conditions, restarting the server between them |
 | [`gpulimit.sh`](gpulimit.sh) | the ceiling on what the GPU may wire, read from Metal rather than assumed — the sysctl answers 0 and 0 is not unlimited |
-| [`gpuraise.sh`](gpuraise.sh) | apply or undo a raise of that cap by one command, refusing a lowering and one the system side cannot survive, and doing nothing when that cap is already in force |
 | [`memprobe.sh`](memprobe.sh) | one JSON object of the memory facts that decide whether a config is viable |
 | [`deskprobe.sh`](deskprobe.sh) | one JSON object of the compositor's state, so the desktop is judged from outside the model process |
 | [`deskverdict.py`](deskverdict.py) | the desktop rule itself, in one place because `ladder.sh` and `screen.sh` both apply it |
@@ -31,25 +30,6 @@ All run under `bash` via shebang, from the repo root, and write their rows to
 | [`doclinks.py`](doclinks.py) | every relative link and heading anchor in tracked markdown resolves — `make docs` |
 | [`promptwall.sh`](promptwall.sh) | find where Claude Code refuses a prompt against the context it was declared, by padding one to an exact token count and reading whether it was sent |
 | [`claude-code-settings.sh`](claude-code-settings.sh) | generate the project-scoped settings file the editor extension reads |
-
-## The node
-
-[`node/`](node/) is the dedicated 36 GB serving node (0056) and runs nowhere else: both
-scripts refuse unless `LOCALCODE_NODE=1` says the machine is one.
-
-| script | what it does |
-|---|---|
-| [`node/bootstrap.sh`](node/bootstrap.sh) | take a clean macOS to an installed checkout: Command Line Tools, Homebrew, go, python, llama.cpp, Claude Code, the `qwen35` check, the clone and `make install` — every step skipped when it is already done |
-| [`node/prepare.sh`](node/prepare.sh) | apply every OS lever the node serves under, then read what macOS keeps idle and check it against the machine file's record |
-| [`node/cap.sh`](node/cap.sh) | apply the GPU wired cap as root at boot: total memory less the node machine file's `reserve_gb` |
-| [`node/install.sh`](node/install.sh) | copy what the root daemon runs, and the machine file it reads, into root-owned `/usr/local/libexec/localcode`; write those copies, this checkout's path and the serving user into the two plists, install them in `/Library/LaunchDaemons` and bootstrap them |
-
-`com.localcode.gpucap` runs `cap.sh` as root at boot, because the sysctl needs root and
-does not survive a reboot. It runs the root-owned copies `install.sh` makes rather than this
-checkout, so an edit to it reaches the daemon only when `install.sh` is run again. `com.localcode.serve` runs `serve.sh` on `config/node.env` as the
-serving user with `HOST=0.0.0.0` and restarts it when it fails. `stop_server` boots that
-service out before stopping the process, or KeepAlive starts another one — under `sudo`,
-since booting a system service out needs root.
 
 Three of them take the machine's own answer rather than a list somebody typed:
 

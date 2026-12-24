@@ -42,7 +42,7 @@ Files: `scripts/node/`, `scripts/gpuraise.sh`, `scripts/install_test.go`, `scrip
 
 ## Tasks
 
-- [ ] `scripts/node/`, `scripts/gpuraise.sh` and `scripts/install_test.go` are gone, and the
+- [x] `scripts/node/`, `scripts/gpuraise.sh` and `scripts/install_test.go` are gone, and the
       launcher and `scripts/lib.sh` start and stop the server with no daemon switch, covered by
       their tests
 - [ ] README, TECH and `scripts/README.md` say mac-iac sets up a node and localcode launches on

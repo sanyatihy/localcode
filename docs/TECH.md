@@ -2094,7 +2094,7 @@ together, so which of them did it cannot be split by these arms.
   At the 21,845 MiB Metal derives, the allocator fails on the first prefill batch —
   `kIOGPUCommandBufferCallbackErrorOutOfMemory` at `n_batch = 2048`, 500 within a second, and
   identically at `CACHE_RAM=0`, so the host prompt cache was never why. Raised to 24,576 MiB
-  by [`scripts/gpuraise.sh`](../scripts/gpuraise.sh), the same config loads in 6–16 s and
+  through `iogpu.wired_limit_mb`, the same config loads in 6–16 s and
   answers 200 to the same 44,236-token prompt, peaking at 23.269 GiB with 0.731 GiB to spare
   and a swap delta of 0.0. One thing moved, and it was the one nothing had moved.
 - **Attended, 49,152 at 24,576 MiB**: **taken, and it passes.** WindowServer sustained
@@ -2819,11 +2819,9 @@ Each of these has already caused a wrong number in this repo.
   which means the kernel derived a limit and will not print it, not that there is none. The symptom is a glitching desktop, not a slow model —
   and the model reports success throughout, because it is the process that got the memory.
   **That it binds is measured rather than asserted**: the config that fails the allocator at
-  21,845 MiB serves a 44,236-token prompt at 24,576, which
-  [`scripts/gpuraise.sh`](../scripts/gpuraise.sh) applies and undoes in one command. A raise is
-  a sysctl, so a reboot is the way back out of one. A raise to the value already in force is a
-  no-op and touches nothing: a machine that applies its cap at boot would otherwise fail on
-  its own earlier success.
+  21,845 MiB serves a 44,236-token prompt at 24,576. A raise is the sysctl
+  `iogpu.wired_limit_mb`, so a reboot is the way back out of one unless something applies it
+  again at boot, as mac-iac's daemon does on the node.
 - **A pass criterion that only asks about the model is blind to the machine.** 0003's
   ladder marked 64k `ok` while that context made the desktop unusable. Any measurement
   meant to protect the machine has to take its verdict from outside the model process.
