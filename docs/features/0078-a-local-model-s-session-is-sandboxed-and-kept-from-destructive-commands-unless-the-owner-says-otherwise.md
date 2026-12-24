@@ -60,6 +60,6 @@ Files: `cmd/localcode`, `internal/harness`, `harness/README.md`, `README.md`, `d
       form of the same command runs
 - [x] A sandboxed harness on the node can neither reach Docker's socket nor push through the
       keychain, or TECH records which it can and why that stays
-- [ ] README and TECH describe the defaults, the list and the ways out
+- [x] README and TECH describe the defaults, the list and the ways out
 
 ## Log

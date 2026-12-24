@@ -120,7 +120,7 @@ localcode claude                  # Claude Code on the local model
 localcode pi                      # Pi
 localcode codex                   # Codex
 localcode claude -p "fix the failing test"   # anything after the name is the harness's own
-localcode -sandbox pi             # confined: see below
+localcode -unconfined pi          # outside the sandbox: see below
 localcode stop                    # free the memory
 localcode -h                      # all commands and flags
 ```
@@ -128,6 +128,9 @@ localcode -h                      # all commands and flags
 Each starts the server when none is running and leaves it running. The harness keeps its own
 sessions, permissions and compaction, and its own settings are not touched: a plain `claude`
 still goes where you sent it. localcode's flags come before the command.
+
+Claude Code opens in accept-edits mode unless you name a `--permission-mode`: its auto mode
+cannot check a local model, and its default mode asks before every edit.
 
 At a small context, give Claude Code few tools: `localcode claude --tools Bash,Edit,Read,Write`.
 Its whole set costs tens of thousands of tokens before the first word.
@@ -138,7 +141,7 @@ none of its own. What the model searches for leaves your machine; `-no-search` t
 **Your keys stay behind.** A harness is not given variables that look like credentials: any
 with `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` in its name, or a login inside a URL.
 Name one in `~/.config/localcode/pass-env`, one a line, to let it through. Files are another
-matter: without `-sandbox` a harness can still read a key written in `~/.zshrc`.
+matter: with `-unconfined` a harness can still read a key written in `~/.zshrc`.
 
 ### Configuration and sandbox
 
@@ -149,11 +152,17 @@ build carrying the MTP head. Stop the server before changing configs; an existin
 server is reused. See [serving measurements](docs/TECH.md#serving) and
 [harness comparisons](harness/README.md) for alternatives.
 
-`-sandbox` confines a harness: writes to the project, its named sibling worktrees, temporary
-files, caches and the harness's own state, and network to loopback, which turns search off too.
-`-net` opens the network for that run. Reads exclude credential directories such as `~/.ssh`, and `~/.zshrc`.
-Without `-sandbox` the harness's own permissions are what hold it.
-Additional writable paths go in `~/.config/localcode/writable`, one per line.
+**A harness runs sandboxed.** It writes to the project, its named sibling worktrees, temporary
+files, caches and its own state; it cannot read credential directories such as `~/.ssh`, the
+keychain or `~/.zshrc`, or reach Docker's socket or an ssh agent. The network is open;
+`-offline` closes it to loopback, which turns search off too. Additional writable paths go in
+`~/.config/localcode/writable`, one per line.
+
+**Destructive commands are refused** inside the sandbox: `git push`, `git reset --hard`,
+`git clean`, `git checkout --`, `git restore` without `--staged`, `git stash drop` and `clear`,
+`git worktree remove`, `sudo`, `launchctl`, and `docker run` and `exec`. Other forms of the same
+commands run. Run a refused one yourself, or open the session with `-unconfined`, which runs the
+harness as it would run without localcode, held only by its own permissions, and says so.
 See [the sandbox boundary](docs/TECH.md#the-local-model-runs-in-any-repository-sandboxed).
 
 ### Serving from another Mac
