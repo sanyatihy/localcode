@@ -46,7 +46,7 @@ vet:
 # rather than adopted with a `tool` directive: that would add 212 require lines and 926
 # go.sum entries to a module that has neither, and zero dependencies is worth more than the
 # convenience. Cold it costs about twelve seconds; after that the build cache has it.
-GOLANGCI_VERSION ?= v2.12.2
+GOLANGCI_VERSION ?= v2.16.0
 GOLANGCI = go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
 
 ## lint: golangci-lint at the pinned version, configured by .golangci.yml

@@ -224,7 +224,8 @@ tokeniser instead of guessing. Claude Code points at this server with
 tools and may download the toolchain; vulnerability checking uses the advisory
 database, so this is not a fully offline setup gate. **`make` runs the toolchain `go.mod`'s
 `toolchain` line names, exported as `GOTOOLCHAIN`**, because Go's default lets a newer local
-Go win and the pinned `golangci-lint` cannot read Go 1.27's standard library. A
+Go win, and a pinned `golangci-lint` cannot read the standard library of a Go newer than it
+knows: the two pins move together. A
 `golangci-lint` cache shared across worktrees can report issues against a deleted worktree's
 paths that its `nolint` comments no longer suppress; `golangci-lint cache clean` clears it.
 
