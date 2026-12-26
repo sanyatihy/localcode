@@ -85,11 +85,6 @@ trigger nobody watches is not an idea, it is a hedge.
   wired against 20.89, zero swapping runs against seven. Native MTP in `mlx_lm` is still absent
   (ml-explore/mlx-lm#872 open, no PR), so the other reversal condition is unmet. Promote when: the
   llama.cpp verdict is questioned, or a chain stops needing Anthropic Messages from its server.
-- **A killed launcher orphans its Claude Code child** — the launcher runs the agent in its own
-  session so the terminal's Ctrl-C reaches it, but a `kill` of the launcher from elsewhere
-  leaves the agent running against the endpoint; on 2026-09-15 that orphan shared the node's
-  one slot with the next run and halved it. Promote when: the launcher gains any lifecycle
-  change — it should end its process group on any exit, not only on SIGINT.
 - **Ternary Bonsai 2 27B, the same base model at 5.9 GB** — PrismML's 1.75-bit package of
   Qwen3.8-27B frees about 11 GB at any context, which the node does not need and the laptop
   does: every cap refusal TECH records there would lift. It loads only on the vendor's

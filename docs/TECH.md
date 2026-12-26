@@ -2273,7 +2273,9 @@ other harnesses, not here.
 `localcode <harness> [args]` starts the server when nothing answers, reads the context and the
 model's name off it, and runs Claude Code, Pi or Codex as a child in the same terminal, with
 the user's arguments untouched and its exit code passed through (0072). `internal/harness/open.go`
-holds one opener a harness and is the only place that names one.
+holds one opener a harness and is the only place that names one. A `kill` of the launcher, or its
+terminal closing, ends the harness first: asked, then killed after five seconds. `kill -9` cannot be
+caught and leaves it running.
 
 **Nothing is written to a harness's own settings.** Claude Code takes the endpoint, model names
 and window in its environment, from `harness/claude-code/claude-code.env` with the machine's

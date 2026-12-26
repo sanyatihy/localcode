@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // opened runs one harness against a healthy server through a recording stub, and returns
@@ -337,5 +340,53 @@ func TestHomebrewIsFoundWhereTheShellSetNoPathForIt(t *testing.T) {
 	got := withHomebrew([]string{"A=1", "PATH=/usr/bin:/bin"})
 	if want := []string{"A=1", "PATH=/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The signal is sent to this process, which is the launcher here, once the agent is up.
+func TestAKilledLauncherEndsItsAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name, trap string
+		sig        syscall.Signal
+		grace      time.Duration
+		code       int
+	}{
+		{"an agent that ends when asked", "", syscall.SIGTERM, time.Minute, 143},
+		{"a closed terminal", "", syscall.SIGHUP, time.Minute, 129},
+		{"an agent that ignores being asked", "trap '' TERM", syscall.SIGTERM, 100 * time.Millisecond, 143},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grace := agentGrace
+			agentGrace = tc.grace
+			t.Cleanup(func() { agentGrace = grace })
+
+			up := filepath.Join(t.TempDir(), "pid")
+			go func() {
+				for {
+					if b, err := os.ReadFile(up); err == nil && len(b) > 0 {
+						_ = syscall.Kill(os.Getpid(), tc.sig)
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+			script := tc.trap + "\necho $$ > " + up + ".new && mv " + up + ".new " + up +
+				"\ni=0; while [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done"
+			_, _, code := opened(t, "claude", script, opts{})
+			if code != tc.code {
+				t.Errorf("exit code %d, want %d", code, tc.code)
+			}
+			b, err := os.ReadFile(up)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Kill(pid, 0); err == nil {
+				t.Errorf("the agent, %d, outlived its launcher", pid)
+			}
+		})
 	}
 }
