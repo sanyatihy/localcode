@@ -35,13 +35,6 @@ trigger nobody watches is not an idea, it is a hedge.
   run the main thread as a named subagent and apply *its* tool restrictions, which would be
   `--tools` by another route. Untested, and cheap to test. Promote when: the editor flow is
   something somebody wants to use daily rather than prove works.
-- **`--tools` is variadic, so the instruction can be swallowed** — `internal/harness/claudecode.go`
-  passes `--tools <list> --permission-mode <mode> <instruction>`, and works only because
-  `--permission-mode` terminates the tool list. Drop that flag and the instruction joins the
-  tools, the run dies asking for input, and nothing says why. Promote when: that call site is
-  edited for any other reason — a `--` separator or the instruction on stdin costs one line.
-  **Its real home is a comment at the call site**, since that is where it fires; it sits here
-  until someone puts it there.
 - **`serverUp`'s error text reaches nobody** — it composes a message naming the command that
   fixes a dead endpoint, and both callers in `cmd/localcode/main.go` test it with `== nil` and
   throw it away. What a user actually sees is `no server at <url>, and -no-serve was given`, or
@@ -92,12 +85,6 @@ trigger nobody watches is not an idea, it is a hedge.
   wired against 20.89, zero swapping runs against seven. Native MTP in `mlx_lm` is still absent
   (ml-explore/mlx-lm#872 open, no PR), so the other reversal condition is unmet. Promote when: the
   llama.cpp verdict is questioned, or a chain stops needing Anthropic Messages from its server.
-- **`config/README.md` says `localcode` serves a config it does not** — the table calls
-  `driver-mtp-32k.env` "what `localcode` serves", and `cmd/localcode` defaults `-config` to
-  `config/agent.env`. One of the two is wrong and the doc is the likelier one, since 0025
-  measured the chain at 32,768 by passing the flag. Whichever way it is settled, the default
-  now wants to be the stock config rather than the fork one. Promote when: a chain is started
-  without `-config` and the context it gets is questioned.
 - **A killed launcher orphans its Claude Code child** — the launcher runs the agent in its own
   session so the terminal's Ctrl-C reaches it, but a `kill` of the launcher from elsewhere
   leaves the agent running against the endpoint; on 2026-09-15 that orphan shared the node's
@@ -128,11 +115,6 @@ trigger nobody watches is not an idea, it is a hedge.
   padding. Second, doc-bloat findings on Shipped docs ask for edits the frozen-doc rule
   forbids; the audit should not flag frozen history. Promote when: project-kit next plans
   its audit, after checking whether kit already does either.
-- **Installer tests on a macOS CI runner** — both CI jobs run Linux, so `scripts/install_test.go`,
-  which runs the real `scripts/node/install.sh` into a test root and needs `plutil`, `dscl` and
-  macOS `stat`, is skipped in every pull request's checks and runs only on a Mac. A macOS job
-  running `make check` would hold the installer to its tests where review happens. Promote when:
-  CI minutes allow a macOS runner, or the foundation's pipeline offers one.
 - **Splash with Qwen4 on the node** — Splash 1.9.1 loads the same `UD-Q4_K_M` file
   `config/node-qwen4.env` serves, with a 0.79 GB drafter; its release notes claim 299 tok/s of
   decode and 5,947 of prefill on a 32-core 36 GB M5 Max, against about 100 and 1,200 measured
