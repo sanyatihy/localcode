@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/sanyatihy/localcode/internal/harness"
 )
@@ -125,18 +126,45 @@ func confine(h harness.Opened, cwd string, net bool) (harness.Opened, error) {
 	return h, nil
 }
 
+// agentGrace is how long a harness told to end may take to save its session. A var so a test
+// need not wait it out.
+var agentGrace = 5 * time.Second
+
 // runForeground gives the harness this terminal and passes its exit code through. Interrupts
 // are the harness's: it shares the terminal's foreground group and gets each one itself, so
 // this process only has to outlive them. Caught rather than ignored, because an ignored
-// signal stays ignored in a child.
+// signal stays ignored in a child. A signal that ends this process ends the harness first,
+// which would otherwise run on and hold the server's slot.
 func runForeground(h harness.Opened) (int, error) {
 	held := make(chan os.Signal, 1)
 	signal.Notify(held, os.Interrupt, syscall.SIGQUIT)
 	defer signal.Stop(held)
+	ending := make(chan os.Signal, 1)
+	signal.Notify(ending, syscall.SIGTERM)
+	// Under nohup it arrives ignored, and asking for it would undo that.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(ending, syscall.SIGHUP)
+	}
+	defer signal.Stop(ending)
+
 	cmd := exec.Command(h.Bin, h.Args...)
 	cmd.Env = h.Env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return 2, fmt.Errorf("could not run %s: %w", h.Bin, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var err error
+	select {
+	case err = <-done:
+	case sig := <-ending:
+		endAgent(cmd.Process, done)
+		if s, ok := sig.(syscall.Signal); ok {
+			return 128 + int(s), nil
+		}
+		return 1, nil
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if code := exit.ExitCode(); code >= 0 {
@@ -148,4 +176,16 @@ func runForeground(h harness.Opened) (int, error) {
 		return 2, fmt.Errorf("could not run %s: %w", h.Bin, err)
 	}
 	return 0, nil
+}
+
+// endAgent asks a harness to end, and kills one that has not within agentGrace. Only the
+// harness: its group is this process's and may be the calling script's too.
+func endAgent(p *os.Process, done <-chan error) {
+	_ = p.Signal(syscall.SIGTERM) // it may have ended already, and done says so
+	select {
+	case <-done: //nolint:errcheck // how it ended is not this process's exit code any more
+	case <-time.After(agentGrace):
+		_ = p.Kill()
+		<-done //nolint:errcheck // the same
+	}
 }
